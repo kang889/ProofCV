@@ -1,0 +1,40 @@
+# Runtime, private data and generated artifacts
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+.private/
+private/
+data/local/
+data/profiles/
+data/runs/
+output/
+outputs/
+exports/
+artifacts/
+logs/
+traces/
+sessions/
+.playwright-cli/
+playwright-report/
+test-results/
+.streamlit/secrets.toml
+# Candidate files must never enter public repo
+*.pdf
+*.docx
+*.pem
+*.key
+*.p12
+*.pfx
+# Synthetic fixtures may only be added after review
+!tests/fixtures/**/*.pdf
+!tests/fixtures/**/*.docx
