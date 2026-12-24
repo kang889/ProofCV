@@ -1,5 +1,6 @@
 import asyncio
 import re
+from html import unescape
 
 from openai import APIStatusError, APITimeoutError
 from pydantic import Field
@@ -16,6 +17,13 @@ PROVIDER_ERRORS = {
     429: "The model provider is rate-limiting requests. Wait a moment and try Extract requirements again.",
 }
 EXTRACTION_TIMEOUT_SECONDS = 20
+DEMO_SECTIONS = {
+    "key responsibilities": Category.RESPONSIBILITY,
+    "responsibilities": Category.RESPONSIBILITY,
+    "requirements": Category.REQUIRED,
+    "qualifications": Category.REQUIRED,
+    "preferred qualifications": Category.PREFERRED,
+}
 
 
 class Extraction(Record):
@@ -49,6 +57,7 @@ def demo_extraction(job: str) -> Extraction:
         "eligibility": Category.ELIGIBILITY,
     }
     rows = []
+    section = None
     for line in job.splitlines():
         item = re.fullmatch(r"\s*(Required|Preferred|Responsibility|Learn|Eligibility):\s*(.{1,170})", line, re.I)
         if item:
@@ -59,6 +68,21 @@ def demo_extraction(job: str) -> Extraction:
                 operator = "OR" if re.search(r"\sor\s", label, re.I) else "AND"
             rows.append(Criterion(excerpt=line, label=label, category=categories[item[1].lower()],
                                   operator=operator, alternatives=alternatives if operator != "single" else ()))
+            continue
+
+        bullet = re.fullmatch(r"\s*[-*•]\s+(.{1,1500})\s*", line)
+        if section and bullet:
+            label = unescape(bullet[1]).replace("**", "").strip()
+            if section == Category.RESPONSIBILITY and ":" in label:
+                label = label.partition(":")[0].strip() or label
+            if label:
+                category = section
+                if section == Category.REQUIRED and re.search(r"\b(?:will be|is) an advantage\b", label, re.I):
+                    category = Category.PREFERRED
+                rows.append(Criterion(excerpt=line, label=label[:180].rstrip(), category=category))
+        elif line.strip():
+            # shortcut: demo reads explicit section bullets, use live extraction for unstructured text
+            section = DEMO_SECTIONS.get(line.strip().strip("#*: ").casefold())
     return Extraction(requirements=tuple(rows[:24]))
 
 

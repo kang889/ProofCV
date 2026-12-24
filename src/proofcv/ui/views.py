@@ -256,7 +256,7 @@ def analyse_view(store, settings, profile, current):
     st.subheader("Requirements to confirm" if run.status == "extracted" else "Requirements")
     if not run.requirements:
         if settings.provider == "demo":
-            st.warning("No requirements extracted. In demo mode, use lines like ‘Required: Python or C++’.")
+            st.warning("Use bullets under Requirements or Responsibilities, or lines like ‘Required: Python’ in demo mode.")
         else:
             st.warning("No requirements extracted. Paste the posting’s qualifications or responsibilities and try again.")
         return
