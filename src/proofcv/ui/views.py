@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 
 import streamlit as st
 
-from proofcv.evidence.index import read_span
+from proofcv.evidence.index import authorized_sources, read_span
 from proofcv.export.audit import export
 from proofcv.export.docx import sections
 from proofcv.ingest.documents import IngestError
@@ -231,9 +231,15 @@ def analyse_view(store, settings, profile, current):
     if warning := st.session_state.pop("source_warning", None):
         st.warning(warning)
     run, posting, draft = current or (None, "", None)
+    posting_url = next(
+        (source.locator for source in authorized_sources(store, run.run_id)
+         if source.source_type == SourceType.JOB),
+        "",
+    ) if run else ""
     with st.form(f"job-{run.run_id if run else profile.version}"):
         text = st.text_area("Job description", value=posting, max_chars=20_000, height=150)
-        url = st.text_input("Posting URL (optional)", max_chars=500)
+        url = st.text_input("Posting URL (optional)", value=posting_url, max_chars=500,
+                            help="Saved with the analysis. Paste the listing text above to extract requirements.")
         extract_clicked = st.form_submit_button("Extract requirements", type="primary" if run is None else "secondary")
     if extract_clicked:
         try:
@@ -244,11 +250,15 @@ def analyse_view(store, settings, profile, current):
             st.error(str(exc))
         except Exception:
             st.error("Could not extract requirements. Check the posting and provider configuration.")
+        return
     if run is None:
         return
     st.subheader("Requirements to confirm" if run.status == "extracted" else "Requirements")
     if not run.requirements:
-        st.warning("No requirements extracted. In demo mode, use lines like ‘Required: Python or C++’.")
+        if settings.provider == "demo":
+            st.warning("No requirements extracted. In demo mode, use lines like ‘Required: Python or C++’.")
+        else:
+            st.warning("No requirements extracted. Paste the posting’s qualifications or responsibilities and try again.")
         return
     if run.status in {"investigated", "review", "approved", "exported"}:
         with st.expander("Edit requirements"):

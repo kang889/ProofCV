@@ -21,9 +21,13 @@ async page => {
   await screenshot("profile-desktop");
   await button("Save profile and continue").click();
   await page.getByRole("textbox", { name: "Job description" }).fill("Required: Python or C++\nPreferred: MCP");
+  const postingUrl = "https://example.test/jobs?jobId=100&type=standard";
+  const postingField = page.getByRole("textbox", { name: "Posting URL (optional)" });
+  await postingField.fill(postingUrl);
   await button("Extract requirements").click();
   await button("Confirm and investigate").click();
   await visible("Candidate fit");
+  if (await postingField.inputValue() !== postingUrl) throw new Error("Posting URL was not retained");
   await visible("66.7%");
   await visible("Built a Python experiment runner.");
   await screenshot("analyse-desktop");
