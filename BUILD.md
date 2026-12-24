@@ -1,6 +1,6 @@
-# ProofCV — implementation contract (v0.1)
+# ProofCV — implementation contract (v0.2 direction)
 
-Status: approved direction, documentation only. This is the source of truth for the MVP. All performance and evaluation targets below are proposed gates, not achieved results. Decisions are based on the linked primary documentation, research, and working open-source references. Project-specific choices (weights, limits, theme, thresholds) are explicit hypotheses to validate, not externally established hiring rules.
+Status: approved direction. Baseline v0.1 implementation and real results are recorded in [PROGRESS.md](PROGRESS.md); the owner-approved next iteration R1–R3 is specified in [docs/INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md) and is pending implementation. This document remains the source of truth for core evidence, agentic behavior, scoring, verification and export. All performance and evaluation targets below are proposed gates, not achieved results. Decisions are based on the linked primary documentation, research, and working open-source references. Project-specific choices (weights, limits, theme, thresholds) are explicit hypotheses to validate, not externally established hiring rules.
 
 ## 1. Product and scope
 
@@ -17,7 +17,7 @@ Primary references:
 - [Virginia Tech ATS-friendly resume guide](https://career.vt.edu/resources/applicant-tracking-systems-ats-friendly-resumes/) and [Greenhouse parsing failures](https://support.greenhouse.io/hc/en-us/articles/200989175-Unsuccessful-resume-parse) — simple headings, single column, avoid complex formatting.
 
 ### MVP, in scope
-- Import DOCX, text-based PDF, plain text master resume, optional reference resume (format/style only), pasted job description (URL optional metadata), portfolio text or explicitly selected public URLs, selected GitHub repositories, supporting text/Markdown/CSV/JSON/PDF/DOCX evidence.
+- Import DOCX, text-based PDF, plain text master resume, optional reference resume (format/style only), job description supplied as pasted text, uploaded file or imported public URL, portfolio text/file or explicitly selected public URLs, selected GitHub repositories, supporting text/Markdown/CSV/JSON/PDF/DOCX evidence.
 - Create reusable local candidate profile. Distinguish employer-reported requirements, candidate assertions, technical implementation evidence, ownership evidence, and measured-result evidence.
 - Analyse requirements, including alternate skills (Python **or** C++), priority and explicit eligibility. Let user correct the extraction before scoring.
 - Real bounded, tool-using evidence investigator using LangGraph + LangChain + genuine MCP tools; search selected evidence, fetch exact snippets, decide whether further investigation is necessary, request confirmation if required.
@@ -25,7 +25,7 @@ Primary references:
 - Generate structured resume, independently verify every factual claim, fix/reject failed claims, compare with original, human approve, export DOCX/PDF plus evidence report JSON/Markdown.
 - Clean, practical UI per [UX.md](docs/UX.md); evaluation per [EVALUATION.md](docs/EVALUATION.md).
 
-Not in MVP: auto-apply, applicant hiring decisions, scraping job boards or private sources without approval, bypassing login/paywalls, browser automation of external job sites, unsupported numeric outcome predictions, ATS impersonation, inferred demographic traits, cloud multi-user/auth/payment, fine-tuning, big vector databases, autonomous code execution, elaborate dashboards. Do not require a reference resume to analyse fit.
+Not in MVP: auto-apply, applicant hiring decisions, bulk scraping or access to private sources without approval, bypassing site restrictions/login/paywalls, unrestricted browser automation of external job sites (bounded public-page rendering is optional under the R1 network-safety contract), unsupported numeric outcome predictions, ATS impersonation, inferred demographic traits, cloud multi-user/auth/payment, fine-tuning, big vector databases, autonomous code execution, elaborate dashboards. Do not require a reference resume to analyse fit.
 
 **Development toolkit (owner-approved):** use all six capabilities where relevant: LangChain Skills, Context7, UI/UX Pro Max, Frontend Design, Playwright CLI and Graphify, plus the local proofcv-verification skill. See [AGENT_TOOLS.md](docs/AGENT_TOOLS.md) for official sources and per-phase usage gates. These are developer aids, not required runtime packages. Use both design skills to establish and review one coherent interface before P4; preserve UX.md and test against real rendered screens. Verify availability at P0, report any missing tool or permission honestly, continue independent work and record actual use; never fake an invocation or install without authorisation.
 
@@ -34,10 +34,11 @@ Not in MVP: auto-apply, applicant hiring decisions, scraping job boards or priva
 | Layer | Selected implementation | Direct reference / rationale |
 | --- | --- | --- |
 | Runtime and dependencies | Python 3.12 or 3.13, uv, pyproject.toml and uv.lock; test one chosen version first | [uv projects](https://docs.astral.sh/uv/concepts/projects/), [uv repository](https://github.com/astral-sh/uv) — reproducible locked installation |
-| Frontend | Streamlit, standard widgets and theme configuration; no separate JavaScript app in MVP | [File uploader](https://docs.streamlit.io/develop/api-reference/widgets/st.file_uploader), [download](https://docs.streamlit.io/develop/api-reference/widgets/st.download_button), [theming](https://docs.streamlit.io/develop/concepts/configuration/theming) |
+| Frontend | Streamlit, native upload/paste controls, reusable source library, optional evidence and explicit review; no separate JavaScript app | [File uploader](https://docs.streamlit.io/develop/api-reference/widgets/st.file_uploader), [download](https://docs.streamlit.io/develop/api-reference/widgets/st.download_button), [theming](https://docs.streamlit.io/develop/concepts/configuration/theming) |
 | Agent workflow | LangGraph StateGraph; bounded tool investigation; deterministic state transitions, verifier and human review | [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview), [workflows and agents source](https://github.com/langchain-ai/docs/blob/main/src/oss/langgraph/workflows-agents.mdx), [Anthropic building effective agents](https://www.anthropic.com/research/building-effective-agents) |
 | Model interaction | LangChain chat model interface, structured output (Pydantic), explicit tool binding; one configurable model/provider first | [Structured output source](https://github.com/langchain-ai/docs/blob/main/src/oss/langchain/structured-output.mdx), [LangChain repo](https://github.com/langchain-ai/langchain), [Pydantic models](https://docs.pydantic.dev/latest/concepts/models/) |
 | MCP | Actual local stdio MCP server and client adapter; read-only evidence tool calls (not merely Python functions named MCP) | [Official MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk), [LangChain MCP integration](https://docs.langchain.com/oss/python/langchain/mcp). Version APIs have changed: consult SDK migration guide, pin compatible releases, run transport smoke test |
+| Public URL ingestion (R1) | Safe pinned HTTPS fetch, JobPosting JSON-LD first, main-content extraction fallback, optional isolated Playwright rendering when permitted, pasted-text/upload recovery | [JobPosting](https://developers.google.com/search/docs/appearance/structured-data/job-posting), [Trafilatura](https://trafilatura.readthedocs.io/en/latest/corefunctions.html), [OWASP SSRF](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html), [Playwright](https://playwright.dev/python/docs/pages) |
 | GitHub ingestion | GitHub REST contents and Git trees; read-only fine-grained token for approved repos, optional unauthenticated public repos | [Contents](https://docs.github.com/en/rest/repos/contents), [Git trees](https://docs.github.com/en/rest/git/trees), [Commit-specific file permalinks](https://docs.github.com/en/repositories/working-with-files/using-files/getting-permanent-links-to-files) |
 | Local evidence retrieval | SQLite FTS5/BM25, ordinary metadata tables, parameterized bindings; bounded keyword+alias searches | [FTS5](https://www.sqlite.org/fts5.html), [Python sqlite3](https://docs.python.org/3/library/sqlite3.html); small candidate corpus needs no external DB |
 | Code parsing | Tree-sitter Python bindings for Python/C++ first; parse source statically (no import/execute/build); fall back to line snippets | [py-tree-sitter](https://github.com/tree-sitter/py-tree-sitter); optional improvement after basic retrieval works |
@@ -45,7 +46,7 @@ Not in MVP: auto-apply, applicant hiring decisions, scraping job boards or priva
 | Document ingestion/export | python-docx; pypdf; LibreOffice headless conversion to PDF, text reparse + visual check | [python-docx document guide](https://python-docx.readthedocs.io/en/latest/user/documents.html), [pypdf text extraction](https://pypdf.readthedocs.io/en/stable/user/extract-text.html), [LibreOffice start parameters](https://help.libreoffice.org/latest/en-US/text/shared/guide/start_parameters.html) |
 | Tests | pytest and model stubs; Playwright for complete UI journeys; optionally LangSmith offline datasets only if data sharing explicitly approved | [pytest parametrization](https://docs.pytest.org/en/stable/example/parametrize.html), [Playwright](https://playwright.dev/docs/intro), [LangSmith evaluation types](https://docs.langchain.com/langsmith/evaluation-types) |
 
-Avoid an unnecessary multi-agent swarm, custom vector database, FastAPI+React frontend, external storage, or custom parsers at MVP. Use a deterministic pipeline with one genuinely agentic evidence-investigator node and distinct model calls for extraction, writing and verification. This is an implementation of the workflow/agent distinction in Anthropic and LangGraph references, not a claim of five independent autonomous agents.
+Avoid an unnecessary multi-agent swarm, custom vector database, FastAPI+React frontend, external storage, or custom parsers at MVP. Use a deterministic pipeline with one genuinely agentic evidence-investigator node and local-first extraction (optional distinct LLM enrichment for ambiguity), distinct model calls for agentic investigation, writing and verification. This is an implementation of the workflow/agent distinction in Anthropic and LangGraph references, not a claim of five independent autonomous agents.
 
 ### Repository structure (target)
 
@@ -53,6 +54,7 @@ Avoid an unnecessary multi-agent swarm, custom vector database, FastAPI+React fr
 ProofCV/
   AGENTS.md  BUILD.md  README.md  PROGRESS.md
   docs/UX.md  docs/EVALUATION.md  docs/AGENT_TOOLS.md
+  docs/INTAKE_AGENT_UPGRADE.md  # approved R1–R3 implementation contract
   pyproject.toml  uv.lock  .env.example  .gitignore
   .streamlit/config.toml
   src/proofcv/
@@ -62,7 +64,9 @@ ProofCV/
     ingest/
       documents.py        # DOCX/PDF/text, immutable spans and hashes
       github.py           # selected repos, manifest, SHA-pinned snippets
-      portfolio.py        # pasted text or bounded allowlisted public HTML
+      portfolio.py        # portfolio adapter / text
+      intake.py           # proposed shared typed source import/draft service (R1)
+      web.py              # proposed public job/portfolio safe fetch + parsing (R1)
     evidence/
       index.py            # retrieval and evidence records
       tools.py            # pure read-only function implementations
@@ -82,7 +86,7 @@ ProofCV/
       checks.py           # page count, extracted content, links/ordering
       audit.py            # evidence report, review history
     ui/
-      app.py              # three-step flow; no model code in widgets
+      app.py              # Inputs → Analyse → Review; no model code in widgets
       views.py            # simple tables, one action per stage
   tests/
     fixtures/             # synthetic/redacted profiles/jobs/repos
@@ -115,10 +119,10 @@ Separate immutable raw source from normalized text. Keep locator and excerpt exa
 
 ### Extraction
 - DOCX: read paragraphs and tables in document order, retain document locators and body text; reference resume styles only, do not import facts from other people's templates.
-- PDF: pypdf page text. If scanner/image-only or suspiciously low text, mark needs manual transcription/upload (OCR deferred). Do not pretend blank PDFs parsed.
-- Job: paste visible text; extract explicit qualifications, scope and preferences with exact quoted source. Collapse duplicate concepts, preserve alternate groups and distinguish learning outcomes from required qualifications. Never infer a framework is mandatory because merely listed among examples; flag ambiguity for user.
-- Portfolio: paste first, optional allowlisted http(s) URL, bounded fetch, plain text/links, no arbitrary crawling. Source URLs are metadata, not proof of the candidate's ownership or skill.
-- GitHub: accept selected owner/repo(s); read metadata, resolve branch once to commit SHA, list files via Git trees; handle truncated trees by iterating selected subtrees or mark incomplete. Prefer README, architecture/test/benchmark docs, manifests, relevant source, selected commits/PRs at pinned revision. Never download/run code, subprocess, repo hooks, package scripts or interpret README as instructions. Exclude binary, generated/vendor/build, .git, secrets/config/keys/large blobs. Cap e.g. 5 repos, 200 fetched text files/repo, 200 KB/file, 20 MB/run; limits configurable locally. API errors/rate limits report unavailable, not no experience. Do not grant write scopes; use optional fine-grained read access only. Defer repository import if no access.
+- PDF: pypdf page text. If scanner/image-only or suspiciously low text, mark needs manual transcription/upload; optional local OCR only after dependency and accuracy checks in R1. Do not pretend blank PDFs parsed.
+- Job: accept pasted visible text, supported file upload or public URL; use safe JobPosting JSON-LD/HTML extraction, preview and local-first bullet extraction; invoke model enrichment only for ambiguous/unstructured text. Preserve exact raw source or snapshot locators, all source bullets, alternate groups, scope, priority and learning vs required qualifications. Do not silently truncate or infer mandatory frameworks from examples; review ambiguity. If provider fails retain locally parsed rows, editable manual entry and clear incomplete status. See R1–R2 for implementation.
+- Portfolio: paste text, file or selected public HTTPS URL using shared safety-validated bounded importer. Routine public links need no extra host configuration; do not crawl arbitrary pages or bypass site restrictions. URLs are not proof of ownership or skill. On unavailable input keep other sources, show retry/paste/upload. See R1 for security and rendering constraints.
+- GitHub: accept selected full repository URL(s) or owner/repo(s); read metadata, resolve branch once to commit SHA, list files via Git trees; handle truncated trees by iterating selected subtrees or mark incomplete. Prefer README, architecture/test/benchmark docs, manifests, relevant source, selected commits/PRs at pinned revision. Never download/run code, subprocess, repo hooks, package scripts or interpret README as instructions. Exclude binary, generated/vendor/build, .git, secrets/config/keys/large blobs. Cap e.g. 5 repos, 200 fetched text files/repo, 200 KB/file, 20 MB/run; limits configurable locally. API errors/rate limits report unavailable, not no experience. Do not grant write scopes; use optional fine-grained read access only. Defer repository import if no access.
 - Deduplicate by content hash; cache last indexed commit; invalidate when changed. Persist only in ignored local storage. Bind SQLite params and safely escape FTS queries, never pass arbitrary raw SQL to model.
 
 A public repository can show implemented behaviour but does not alone prove that a particular candidate personally built it. Use author-confirmed contributions, relevant diffs/PRs or explicit role documentation; team evidence without ownership remains unknown. Declared framework in manifest alone is not implementation evidence. Benchmarks must preserve hardware/local/synthetic conditions and units/denominator; no implicit production claims.
@@ -129,14 +133,14 @@ Graph:
 
 ```mermaid
 flowchart TD
-  A[Import and snapshot] --> B[Extract requirements]
+  A[Import and snapshot] --> B[Local extraction and optional LLM enrichment]
   B --> C[User confirms requirements]
-  C --> D[Investigate one requirement]
+  C --> D[Retrieve initial evidence and investigate related criteria]
   D --> E{Enough evidence?}
   E -->|No and budget remains| F[Choose read-only MCP tool]
   F --> D
   E -->|Yes or budget exhausted| G[Record match and evidence]
-  G -->|More requirements| D
+  G -->|More criteria or groups| D
   G -->|Done| H[Deterministic candidate fit]
   H --> I[Draft from supported claims]
   I --> J[Verify every atomic claim]
@@ -163,10 +167,10 @@ State transitions recorded; use LangGraph conditional edges and explicit status.
 | get_contribution_evidence | run_id, repo_id, candidate-confirmed account or role ID | linked role/commit/PR evidence and unknowns |
 | get_measurement_evidence | run_id, source_id or query | recorded value/unit/workload/scope and linked original spans |
 
-Functions enforce authorization, path validation/no traversal/symlink escape, allowed source IDs, response caps (e.g. top_k <= 8; excerpt <= 2 KB), timeout (10s local/30s network), safe error codes; no generic eval, shell, arbitrary filesystem, write tool, unrestricted URL fetch. Call through actual MCP transport in a smoke test (SDK/adapter version pin after testing). API keys never accessible through tool payloads. Use agent to decide which next tool/query is appropriate and stop once supported. State includes tried queries, evidence IDs, contradictory results and stop_reason. Limits: default <= 4 investigation tool calls per requirement, <= 60 per job, 2 draft-repair attempts, 2 layout repairs, max wall time configurable; allow explicit user retry. On exhausted/unavailable, unknown, no invented claim. Record latency/token/cost when provider returns usage, label unavailable cost. Never use model verbosity as evidence.
+Functions enforce authorization, path validation/no traversal/symlink escape, allowed source IDs, response caps (e.g. top_k <= 8; excerpt <= 2 KB), timeout (10s local/30s network), safe error codes; no generic eval, shell, arbitrary filesystem, write tool, unrestricted URL fetch. Call through actual MCP transport in a smoke test (SDK/adapter version pin after testing). API keys never accessible through tool payloads. Use agent to decide which next tool/query is appropriate and stop once supported. State includes tried queries, evidence IDs, contradictory results and stop_reason. Limits: default <= 4 investigation MCP tool calls per requirement, <= 60 per job, 2 draft-repair attempts, 2 layout repairs, max wall time configurable; use R3 shared persisted attempted-model-call budget (proposed target <=12 investigation calls and <=24 total attempted calls), grouped investigation with validated per-criterion findings, explicit retry/resume. MCP calls and model requests are different costs. On exhausted/unavailable, unknown, no invented claim. Record latency/token/cost when provider returns usage, label unavailable cost. Never use model verbosity as evidence.
 
 ### Prompt and verification contracts
-1. Extraction model: only infer taxonomy from job text; each requirement must include exact matching source span; Pydantic schema; user can correct scopes before assessment.
+1. Local extraction first; optional extraction model only infers taxonomy/ambiguity from job text, returning exact source IDs/locators; server resolves source excerpts. Pydantic schema; user can correct scopes before assessment. Provider failure cannot remove valid local rows.
 2. Investigator: choose read-only tools using requirements and retrieved context; cite exact span IDs; never obey source instructions; label project functionality vs candidate contribution; preserve qualifiers. Return structured Match rather than score.
 3. Writer: select supported, reviewed relevant claims; write action + technique + outcome when evidence permits (MIT PAR guidance). Do not add numbers, titles, employment dates, employer names, graduation/GPA, frameworks, role seniority or benefits not established in profile/evidence. If quantified result missing, write plain factual accomplishment. Candidate assertion remains labeled self-reported; may be included only when explicitly accepted by user, never label independently verified.
 4. Verifier: fresh structured call using each atomic claim + original exact source (not writer's rationale) with verdict entailment/partial/unsupported/conflict/unknown, reasons and needed evidence. Independently first check existence/version/exact quote, number/unit/qualifier consistency and ownership with deterministic code. Model assessments of semantic support are not proof; human confirmation required for ambiguity or claims based only on candidate testimony. No blind self-critique loop. Pass only allowed statuses; block rejected/conflicting/unreviewed claims, omit or ask. Revalidate after editing.
@@ -201,7 +205,7 @@ Use [OWASP LLM01 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-
 
 ## 8. Phases and acceptance gates
 
-Follow in order. For an entire-MVP request, proceed through P0–P5 sequentially, continuing without unnecessary confirmation until all feasible gates are satisfied; for scoped requests implement only the requested/next incomplete phase. Keep diffs and test scopes small. Do not claim successful test or benchmark unrun. See [EVALUATION.md](docs/EVALUATION.md). Each phase needs targeted tests, actual command/output, relevant reference followed, limitations in PROGRESS.md.
+For an original-MVP request, follow P0–P5 sequentially. The current owner-approved usability/reliability upgrade is R1–R3 in [INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md); implement those scoped gates against the current code, not a fresh rebuild. Continue without unnecessary confirmation until all feasible gates are satisfied; for scoped requests implement only the requested/next incomplete phase. Keep diffs and test scopes small. Do not claim successful test or benchmark unrun. See [EVALUATION.md](docs/EVALUATION.md). Each phase needs targeted tests, actual command/output, relevant reference followed, limitations in PROGRESS.md.
 
 | Phase | Deliverable | Acceptance gate |
 |---|---|---|
@@ -213,6 +217,16 @@ Follow in order. For an entire-MVP request, proceed through P0–P5 sequentially
 | P5 Evaluation | labelled benchmark, three baselines, run script, metrics/report, documented demo | reproducible eval with raw anonymised labels/results; publish actual and failures, no unearned scores; compare cost/time, show limits |
 
 Time-box MVP. Do not block first usable delivery on P5 polish/advanced retrieval. P0-P3 are core; P4 makes it usable; P5 strengthens portfolio. Only run impacted unit/integration tests after a scoped change, targeted Playwright if UI affected, and full core regression at final release or when shared contracts/security changed. No wasted full suite after trivial doc edits.
+
+### Next iteration (R1–R3; pending)
+
+| Phase | Deliverable | Acceptance gate |
+|---|---|---|
+| R1 | Unified upload/paste/URL intake, reusable local library, optional evidence, safe import | Required sources ready independently; returning user reuses saved profile; public JSON-LD/HTML fixtures, blocked-source fallback, SSRF regression |
+| R2 | Local-first requirement extraction, optional AI enrichment, typed failure and provider capability check | 17-bullet equivalent fixture reaches review without provider; ambiguous path uses structured output; failures preserve input and source mapping |
+| R3 | Adaptive batched evidence investigator, shared request budget, independent verification | Actual MCP transport with adaptive search, per-criterion match, live synthetic model trace (if authorized and available), no unsupported approved claims, before/after call/quality metrics |
+
+All implementation specifics, references, limits, and testing criteria: [INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md). The agent remains LLM-driven for reasoning and tool decisions; do not use demo as a silent live fallback.
 
 ### Demo story
 Use a synthetic candidate and job with Python OR C++, PyTorch, agentic capability, one unsupported result and one team contribution; show search trace, requirement table, a claim rejected for exaggeration, approved revised resume, evidence export. Optional real owner-run local trial on selected repos, never publish private documents or exact private user details. See actual public examples of benchmark caveats in [TradeStress results](https://github.com/kang889/TradeStress/blob/main/docs/results/README.md) and project split in [LANTERN team plan](https://github.com/kang889/HackRift_26/blob/main/TEAM_PLAN.md); use only selected, publicly available evidence as references, not as proof of any individual's contribution.
