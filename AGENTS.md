@@ -1,9 +1,15 @@
 # ProofCV coding agent instructions
 
 ## Source of truth
-- Start with [BUILD.md](BUILD.md) and [PROGRESS.md](PROGRESS.md). Execute the next incomplete phase only unless owner changes scope.
+- Start with [BUILD.md](BUILD.md) and [PROGRESS.md](PROGRESS.md). Execute the next incomplete phase for scoped requests; when the owner requests the entire MVP, proceed sequentially through P0–P5, completing each gate before advancing. Stop only for a genuine blocker; continue independent feasible work.
 - For UI read [docs/UX.md](docs/UX.md); for tests/metrics read [docs/EVALUATION.md](docs/EVALUATION.md); for Codex/Kiro tools read [docs/AGENT_TOOLS.md](docs/AGENT_TOOLS.md).
 - Read repo-local proofcv-verification skill under .agents/skills or .kiro/skills as applicable; it points back to source-of-truth docs.
+
+## Mandatory development skills and tools
+- Check the six external capabilities at P0 and use each where relevant: official LangChain Skills, Context7, UI/UX Pro Max, Frontend Design, Playwright CLI and Graphify, plus the repo-local proofcv-verification skill. Exact official sources, setup and usage gates in [docs/AGENT_TOOLS.md](docs/AGENT_TOOLS.md).
+- Use LangChain Skills and Context7 for version-compatible agent architecture/API implementation; use UI/UX Pro Max and Frontend Design together before building UI; use Playwright CLI to exercise and visually inspect the actual UI; use Graphify selectively on source code for architecture/impact analysis and focused test selection. Never index candidate data, private evidence, exports, secrets or traces into developer tooling.
+- Check availability and version; if missing, report the requirement and official setup, ask the owner for any installation/authentication needed, continue independent work, never claim unavailable capability was used. Do not install without the owner's consent. Record actual invocation/output, decisions and limitations in PROGRESS.md.
+- These are development aids, not runtime dependencies; do not add framework bloat or run tools merely to tick boxes. ProofCV's approved UX, evidence, privacy and test boundaries take precedence over generic skill suggestions.
 
 ## Non-negotiable product invariants
 - Candidate-side evidence verification, not employer hiring/ranking. Never call score employer ATS score or interview odds. Deterministic transparent fit and resume coverage, separate eligibility and unknowns.

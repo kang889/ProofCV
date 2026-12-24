@@ -27,6 +27,8 @@ Primary references:
 
 Not in MVP: auto-apply, applicant hiring decisions, scraping job boards or private sources without approval, bypassing login/paywalls, browser automation of external job sites, unsupported numeric outcome predictions, ATS impersonation, inferred demographic traits, cloud multi-user/auth/payment, fine-tuning, big vector databases, autonomous code execution, elaborate dashboards. Do not require a reference resume to analyse fit.
 
+**Development toolkit (owner-approved):** use all six capabilities where relevant: LangChain Skills, Context7, UI/UX Pro Max, Frontend Design, Playwright CLI and Graphify, plus the local proofcv-verification skill. See [AGENT_TOOLS.md](docs/AGENT_TOOLS.md) for official sources and per-phase usage gates. These are developer aids, not required runtime packages. Use both design skills to establish and review one coherent interface before P4; preserve UX.md and test against real rendered screens. Verify availability at P0, report any missing tool or permission honestly, continue independent work and record actual use; never fake an invocation or install without authorisation.
+
 ## 2. Architecture and technology decisions
 
 | Layer | Selected implementation | Direct reference / rationale |
@@ -199,15 +201,15 @@ Use [OWASP LLM01 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-
 
 ## 8. Phases and acceptance gates
 
-Follow in order. Implement only next incomplete phase; keep scopes small. Do not claim successful test or benchmark unrun. See [EVALUATION.md](docs/EVALUATION.md). Each phase needs targeted tests, actual command/output, relevant reference followed, limitations in PROGRESS.md.
+Follow in order. For an entire-MVP request, proceed through P0–P5 sequentially, continuing without unnecessary confirmation until all feasible gates are satisfied; for scoped requests implement only the requested/next incomplete phase. Keep diffs and test scopes small. Do not claim successful test or benchmark unrun. See [EVALUATION.md](docs/EVALUATION.md). Each phase needs targeted tests, actual command/output, relevant reference followed, limitations in PROGRESS.md.
 
 | Phase | Deliverable | Acceptance gate |
 |---|---|---|
-| P0 Foundation | uv init, package, config schema, .env.example, .gitignore, mock model, SQLite schema; compatible dependencies pinned | boot CLI/import, locked sync, mock test, no keys; document chosen versions and commands |
+| P0 Foundation | uv init, package, config schema, .env.example, .gitignore, mock model, SQLite schema; compatible dependencies pinned | boot CLI/import, locked sync, mock test, no keys; document chosen versions and commands; check all six developer tools and project skill availability |
 | P1 Ingest/index | document/job parsers, source/spans, selected GitHub pinned snapshots, FTS5 | fixtures PDF/DOCX/text and repo snippet provenance, cache/invalidate, inaccessible repo => unknown, no secret ingestion; tests pass |
 | P2 Agent + MCP | requirements extraction + review, real MCP server/client, bounded dynamic investigator, match schema | actual local transport call and model-stub tool traces, at least two different query/action sequences, unsupported/conflict/limit stop, tool authorization tests |
 | P3 Score + draft + verify | pure scores, candidate/resume coverage; structured draft, independent checks & human gate | scores deterministic; fake citation/misrepresented metric/ownership blocked; valid claims accepted; edits trigger recheck |
-| P4 Export + UX | Streamlit 3-stage UI, progress/errors, preview, DOCX/PDF, private report | synthetic end-to-end demo; parser roundtrip and one-page checks; Playwright targeted desktop/mobile and keyboard review; export disabled until approval |
+| P4 Export + UX | Streamlit 3-stage UI, progress/errors, preview, DOCX/PDF, private report | UI/UX Pro Max + Frontend Design decision record before UI coding; synthetic end-to-end demo; parser roundtrip and one-page checks; Playwright CLI targeted desktop/mobile and keyboard review; export disabled until approval |
 | P5 Evaluation | labelled benchmark, three baselines, run script, metrics/report, documented demo | reproducible eval with raw anonymised labels/results; publish actual and failures, no unearned scores; compare cost/time, show limits |
 
 Time-box MVP. Do not block first usable delivery on P5 polish/advanced retrieval. P0-P3 are core; P4 makes it usable; P5 strengthens portfolio. Only run impacted unit/integration tests after a scoped change, targeted Playwright if UI affected, and full core regression at final release or when shared contracts/security changed. No wasted full suite after trivial doc edits.

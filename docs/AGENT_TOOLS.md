@@ -2,7 +2,7 @@
 
 Research and setup guidance only; no tools installed or authenticated during planning. ProofCV uses LangChain/LangGraph and MCP at runtime; the following tools help coding agents build and verify it. Do not confuse the two.
 
-## Recommended, minimal toolset
+## Required development toolset (all six, where relevant)
 
 | Tool / skill | Purpose | Direct reference |
 |---|---|---|
@@ -11,17 +11,34 @@ Research and setup guidance only; no tools installed or authenticated during pla
 | Context7 docs plugin/MCP or CLI | Current API docs; particularly changing LangChain/MCP interfaces | [Context7 Codex plugin](https://github.com/upstash/context7/blob/master/plugins/codex/context7/README.md), [setup](https://github.com/upstash/context7/blob/master/docs/installation.mdx), [Kiro MCP](https://kiro.dev/docs/mcp/) |
 | Playwright CLI skill | Inspect real UI, screenshots, accessibility snapshots, targeted journeys | [microsoft/playwright-cli](https://github.com/microsoft/playwright-cli), [skill install guide](https://github.com/microsoft/playwright.dev/blob/main/agent-cli/skills.mdx) |
 | Project verification skill | Shared claim audit, privacy, scoped tests and export workflow | [Codex](../.agents/skills/proofcv-verification/SKILL.md), [Kiro](../.kiro/skills/proofcv-verification/SKILL.md) |
-| Optional frontend-design skill | Intentional product-specific visual design; UX.md authoritative | [Anthropic frontend-design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) (review terms before install) |
-| Optional code graph tooling | If Graphify already installed by owner, use selectively to find relationships and affected tests as repo grows; regular rg/pytest sufficient initially | Verify installed CLI/help/version; optional, not runtime dependency |
+| Frontend Design skill | Intentional product-specific visual implementation; UX.md authoritative; use together with UI/UX Pro Max | [Anthropic frontend-design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) (review terms before install) |
+| UI/UX Pro Max skill / workflow | Research interaction patterns, accessibility, visual hierarchy, typography and cohesive design tokens; critically adapt recommendations to UX.md | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/main/README.md) |
+| Graphify | Source-code impact graph, relationships and affected tests; use selectively once real modules exist; never ingest candidate data | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify), verify installed CLI/help/version; not a runtime dependency |
 
 Do not install "ATS bypass" tools, generic agent swarms, broad permissions, or redundant plugin stacks. Verify official releases/setup and permissions. No keys in shared agent configs. Do not automatically send candidate data to coding agent MCP services, cloud traces, external logs or demos.
+
+## Required usage gates
+
+| Capability | When to use | Evidence to record in PROGRESS.md |
+|---|---|---|
+| LangChain Skills | P0, P2–P3 and P5 for agent architecture, structured outputs, MCP and evaluation | Actual relevant skill/direct official guidance consulted and implementation decision |
+| Context7 | P0 and when adding/changing version-sensitive dependency APIs; avoid redundant retrieval | Library docs/API version checked and pinned choice |
+| UI/UX Pro Max | Before P4 UI coding, and meaningful interaction redesign | Brief design-system/interaction/accessibility decision note grounded in product tasks |
+| Frontend Design | Together with UI/UX Pro Max before initial P4 design and when implementing/reviewing UI | How tokens, hierarchy, layout and actual screen choices meet UX.md |
+| Playwright CLI | P4 interactive desktop/mobile and keyboard checks; targeted after UI changes | Actual snapshots/screenshots (synthetic only), flow(s), observed failures/fixes |
+| Graphify | Once meaningful source exists, before cross-module changes and to determine affected test scope | Source-only graph/impact query and how selected tests were chosen; no constant rebuild |
+| proofcv-verification | Every relevant phase | Provenance, privacy, correctness gates followed |
+
+P0 preflight: check all six capabilities and local skill, record installed version/location, availability and intended use. Use actual installed functionality, not just mention skill names. If unavailable, tell the owner the concrete missing capability and direct official setup; ask for permission for install/auth, continue independent feasible phases, and mark the missing usage gate honestly. Do not silently substitute a general prompt for an agent skill or call a runtime simulation verified. Mandatory where relevant does not mean every tool in every phase.
+
+Both UI skills must be consulted before finalizing the P4 design. Reconcile suggestions against UX.md, WCAG 2.2 and actual tasks; produce one coherent design token/layout and usability decision note, not two competing interfaces. Use Playwright after actual implementation. Graphify is for developer **source code only**: index src/tests and approved technical docs only, never profiles, resumes, exports, private repositories, raw traces, secrets or generated graph artifacts in public Git. Prefer local AST/dependency tooling; don't send code/data to remote services without explicit approval. Avoid full graph refresh after unrelated small changes, and use rg/pytest as supplementary evidence.
 
 ## Codex setup
 
 - Root AGENTS.md is recognised; select current phase in BUILD.md/PROGRESS.md. [Codex workflow guide](https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex).
 - Repo-local .agents/skills/proofcv-verification/SKILL.md; discover if supported or explicitly read. [OpenAI skills repository](https://github.com/openai/skills), [Agent Skills specification](https://agentskills.io/specification).
 - Review [LangChain skills installation](https://github.com/langchain-ai/langchain-skills#installation). Official repo supports compatible Agent Skills clients via npx skills; select only relevant framework/agent and evaluation skills after confirming exact current names. Do not use Claude-specific plugin commands in Codex if unsupported; read docs directly if unavailable.
-- Optional Context7 plugin, per vendor (OAuth may require user consent):
+- Context7 plugin, per vendor (OAuth may require user consent):
   ```bash
   codex plugin marketplace add upstash/context7
   codex plugin add context7@context7-marketplace
@@ -34,6 +51,8 @@ Do not install "ATS bypass" tools, generic agent swarms, broad permissions, or r
   playwright-cli --help
   ```
   Verify current official commands, use local synthetic test URLs and targeted browser checks. Do not automate real login/private applications.
+- UI/UX Pro Max: [official README](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill/blob/main/README.md) documents Codex CLI skill support; human owner follows current install instructions and authorises any setup. Load installed skill before P4 plus [Frontend Design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) from an appropriately installed compatible Agent Skills package. Review licence/terms; do not vendor third-party skills without permission. Use exact approved UX and test decisions, not generic templates.
+- Graphify: [official repo](https://github.com/Graphify-Labs/graphify) documents graphifyy package and Codex integration. Check existing graphify CLI and installed skill first; if needed, owner may follow official install instructions (e.g. uv tool install graphifyy then graphify codex install --project, verify version/commands). Use source-only paths with local graph, never scan entire home or private candidate data. Do not commit generated graph output.
 
 ## Kiro setup
 
@@ -43,18 +62,24 @@ Kiro provides [Agent Skills](https://kiro.dev/docs/cli/skills/) under .kiro/skil
 - Import selected official LangChain portable SKILL.md packages into Kiro workspace skills when compatible, following vendor README and Kiro docs; no Claude-specific plugin commands.
 - Context7: follow [vendor installation](https://github.com/upstash/context7/blob/master/docs/installation.mdx) and [Kiro MCP configuration](https://kiro.dev/docs/mcp/); read-only docs endpoint or CLI skill suffices. Verify availability; otherwise consult official docs. No assumed identical CLI syntax.
 - Playwright CLI shell use works for code-agents. For Kiro discovery, copy official installed Playwright SKILL.md folder and bundled references to .kiro/skills/playwright-cli according to Kiro import docs; check tool and skill versions. Avoid automating third-party authentication.
-- Optional frontend-design guidance: read the official skill and terms; our UX.md remains the authority; no proprietary UI clone.
+- UI/UX Pro Max: official README documents Kiro workflow mode (slash command); consult current install directions for the owner's actual Kiro version; human owner installs if needed, then invoke its workflow before P4. Use compatible Frontend Design skill guidance together; UX.md remains authority, no proprietary UI clone.
+- Graphify: check official project/current CLI version; if no documented Kiro skill integration, use trusted installed local CLI for source-only navigation/impact through Kiro shell. Do not claim a Kiro-specific plugin exists without evidence.
 
 ## Agent workflow
 
-1. Read AGENTS.md, BUILD.md, PROGRESS.md. Choose only next incomplete phase. Read UX.md/EVALUATION.md only when relevant.
+1. Read AGENTS.md, BUILD.md, PROGRESS.md. Preflight all required tools; when asked to build entire MVP, proceed P0–P5 in order; otherwise choose requested/next incomplete phase. Read UX.md/EVALUATION.md when relevant.
 2. Locate code with rg. Consult exact current docs for changed API, installed package signature and version; lock dependencies. Record referenced source.
 3. Implement small typed modules and actual local MCP transport. Use LangGraph conditional routing with read-only tool decisions, not fake tool calls or fixed prompt-only workflow.
 4. Run impacted tests only, including relevant integration for shared schema/security/agent changes; targeted Playwright flow on UI change. Full core regression at release/cross-cutting need, no runtime suite for docs-only edits.
-5. Check UI desktop/mobile synthetic screenshots, keyboard, evidence review and error states; use UX.md, not generic AI dashboard aesthetic.
+5. Consult both UI/UX Pro Max and Frontend Design before P4 coding; document decisions. Use Playwright CLI to check desktop/mobile synthetic screenshots, keyboard, evidence review and error states; use UX.md, not generic AI dashboard aesthetic. Use Graphify source-only impact queries where relevant to select scoped tests.
 6. Record real commands/outputs, limitations and remaining gate in PROGRESS.md. No claim of unrun test. Don't install unfamiliar tools, send private data or push unrelated changes without owner approval.
 
 ## Starter prompts
+
+**Entire MVP (Codex or Kiro):**
+> Read AGENTS.md, BUILD.md, docs/UX.md, docs/EVALUATION.md, docs/AGENT_TOOLS.md and PROGRESS.md. Build the full approved MVP P0–P5 in order. Use all six required capabilities where relevant (LangChain Skills, Context7, UI/UX Pro Max, Frontend Design, Playwright CLI, Graphify), plus proofcv-verification. Preflight them; record actual use/decisions; report unavailable tools and continue feasible independent work without unauthorised installs. Consult both UI skills before UI design, visually verify actual screens with Playwright, use Graphify source-only impact analysis to scope tests. Build true bounded MCP evidence investigation, deterministic scores, independent claim verification and human approval; export verified documents only. Use synthetic/mock fixtures if creds unavailable, distinguish live from mock validation. Run only relevant tests and necessary final core regression. Compare against both evaluation baselines; don't invent results. Update PROGRESS.md after every phase. Do not stop at P0 unless genuinely blocked; preserve privacy and keep public repo free of private inputs. Report final feasible implementation, actual measurements, limitations and run instructions.
+
+
 
 **P0 (Codex or Kiro):**
 > Read AGENTS.md, BUILD.md, docs/AGENT_TOOLS.md and PROGRESS.md. Implement only P0 foundation using the linked official references. Confirm compatible package APIs/versions first. Create locked environment, typed schemas, safe local storage configuration, synthetic mock fixtures and focused tests. Do not implement P1 onward, upload private evidence, or run unnecessary full test suites. Update PROGRESS.md with actual commands/results and remaining limitations.

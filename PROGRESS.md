@@ -22,4 +22,6 @@ Status: design and implementation planning complete; implementation not started.
 
 2026-12-24 — Initial approved design and documentation. Researched direct official references/open-source examples including ALCE, LangGraph/MCP, GitHub permalinks, SQLite FTS5, ATS formatting, accessibility, agent skills and Playwright. No software installed, app runnable or test results claimed. Private RepoAgent integration unverified/optional.
 
-Future entries: date, phase and files changed, sources followed, exact commands, outcome/pass/fail/skip, evidence paths (synthetic/redacted), limitations or decisions, next gate.
+2026-12-24 — Owner requires all six development capabilities where relevant: LangChain Skills, Context7, UI/UX Pro Max, Frontend Design, Playwright CLI and Graphify plus project-local verification skill. Added official UI/UX Pro Max and Graphify references and per-phase tool/UX gates; full-MVP build may continue P0–P5 sequentially. No external software installed or skill invocation claimed by this documentation update. Implementation gates remain pending.
+
+Future entries: date, phase and files changed, sources followed, tool/skill actually invoked and decision, exact commands, outcome/pass/fail/skip, evidence paths (synthetic/redacted), limitations or decisions, next gate.
