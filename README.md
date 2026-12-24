@@ -27,6 +27,10 @@ Install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/
 
 Local records are stored under `.private/` by default, including previous runs and retained snapshots. Keep resume inputs, private evidence, credentials and downloaded artifacts outside public Git. ProofCV only prepares files for the candidate.
 
+## Next development iteration (approved, not implemented)
+
+[Low-friction intake and agentic reliability upgrade](docs/INTAKE_AGENT_UPGRADE.md): unified resume/job upload or paste, public job/portfolio URL import with safe fallback, reusable local evidence, local-first requirement review, and adaptive bounded LangGraph/MCP investigation with independent verification. Real investigation/drafting/verification still require a configured compatible LLM; local import/extraction is not a replacement for the agent. Current baseline behavior is described above. See [UX](docs/UX.md), [evaluation gates](docs/EVALUATION.md) and [progress](PROGRESS.md).
+
 ## Validate
 
 ```powershell
