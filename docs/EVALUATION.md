@@ -1,6 +1,6 @@
 # ProofCV evaluation protocol
 
-Status: proposed, not run. Reproducible acceptance criteria and fair comparison, not proof of real-world interview/ATS success.
+Status: acceptance targets are proposals, not achieved results. Baseline v0.1 test outputs are in [PROGRESS](../PROGRESS.md) and [evaluation results](../eval/results/run.json). R1–R3 intake/agent redesign is pending and requires new scoped checks. Reproducible criteria and fair comparison, not proof of real-world interview/ATS success.
 
 ## Sources
 - [ALCE, EMNLP 2023](https://aclanthology.org/2023.emnlp-main.398/) — citation correctness and completeness separate from fluency.
@@ -65,3 +65,26 @@ If target fails, fix cause or report limitations, not gold labels. Targets not a
 - P5: `uv run python -m eval.run --dataset eval/datasets/heldout --baseline all --output eval/results/run.json` (implement runner/flags); compare actual results/denominators, failures, cost/time. Publish synthetic/redacted aggregate only. LangSmith cloud trace opt-in only, never private evidence.
 
 Run impacted tests for scoped code change, shared schemas/security -> relevant integrations + affected units; full core regression at final release/cross-cutting needs. Docs-only: links, path consistency, privacy. Record real commands, results/skips/limitations in PROGRESS.md.
+
+## 5. R1–R3 intake and agentic reliability acceptance
+
+The detailed behavior contract is [INTAKE_AGENT_UPGRADE.md](INTAKE_AGENT_UPGRADE.md). This is a scoped regression suite plus new comparison, not a substitute for existing provenance or export gates.
+
+| Scenario | Expected outcome |
+|---|---|
+| First use: master PDF/DOCX or pasted text + job pasted text/file/URL | ready preview, identity suggestions editable, explicit requirement review without redundant data entry |
+| Returning user and replacement | saved master/evidence reused, only new posting needed; failed replacement preserves ready old source; correct version invalidation on successful change |
+| Multi-file/optional portfolio failure / scan / unsupported file | per-source actionable errors and retry/paste, other sources retained through rerun/back/reload after explicit save; no falsely parsed blank document |
+| URL fixtures: JSON-LD direct + @graph, static HTML fallback, legitimate query string and valid redirect | extracts single correct posting or portfolio content with headings/source/version/locators; no unrelated nav or candidate facts from employer text |
+| URL safety: localhost/private/link-local/mixed DNS, credentials, redirect to private host, malformed/oversized bodies, JS-only/blocked page | refuse unsafe fetch, no secret logging/network leak; show paste/upload; safe optional bounded rendered path only when public egress enforced |
+| Equivalent 17-bullet responsibilities/qualifications listing incl. Markdown/entity-encoded labels, explicit preference | 6 responsibility + 10 required + 1 preferred source bullets preserved before grouping, exact locators; zero provider calls for reliable structure; no truncation at cap without disclosure |
+| Ambiguous text or compound alternatives | model enriches via typed source IDs only, preserve source text/grouping or flag for manual review; invalid IDs cannot become requirements |
+| 401/403/404/429/timeout/invalid output, no key, opt-in provider check failure | local intake/extraction retained; clear reason/status, bounded attempts, no silent fake/demo live success; incomplete investigation Unknown |
+| Two synthetic evidence cases with differing available evidence | actual MCP tool transport, model/stub chooses distinct query/tool actions based on result; demonstrate follow-up search with incomplete initial hits; per-criterion citations, ownership and scores unchanged |
+| Batched investigation vs old per-criterion scheduling | same frozen dataset and model/settings where possible, report match accuracy, coverage, exact-citation correctness, abstention, request attempts/tool calls, latency/tokens/cost and provider errors; report any losses, do not assume speed gain |
+| Review/verify/edit/repair/approve/export | unsupported, conflicting or unowned claims blocked; independently verify grouped claims against exact spans; no live approval on provider failure; stale source/edits invalidate approval |
+| Synthetic real-provider smoke, explicitly authorized | structured response AND real dynamic tool call through MCP, independent verifier and sanitized trace, actual provider/model identity, counts and failures; if unavailable mark gate pending, separate from offline/stub success |
+
+Add targeted regression tests (names may be adapted to actual tree): `tests/unit/test_intake.py`, `test_web_import.py` (mock transport fixtures; no unrestricted network), existing `test_requirements.py`, `tests/integration/test_sources.py`, `test_agent_graph.py`, `test_draft_review.py` and applicable verifier/scoring tests. Use Streamlit AppTest or focused Playwright for the changed inputs and existing browser journey, synthetic only; inspect 1440x900 and ~390x844, keyboard and error/partial states. Review actual screenshots, not generated mockups. Use Graphify on source only for impacted scope. If exact owner-provided listing is available locally, use it privately; publicly commit an equivalent synthetic 17-bullet fixture, not private resume or full external listing.
+
+Targets (hypotheses): first intake <=60 s, repeat job input <=20 s for ordinary local file/text without model/network wait; 3–5 peer synthetic sessions if available, record completion time/help/failures; 100% preserved expected source bullets in fixture; existing >=.90 extraction F1, unchanged exact citation and approval gates; proposed <=12 investigation and <=24 total attempted LLM calls/job including failures (record quality/Unknown and budget stops rather than falsely claiming success). Budget may need tuning after measured comparison. No live paid calls without consent, no real candidate details sent during diagnostic tests. Record commands, actual timings/denominators, errors, skips, screenshots privately and limitations in PROGRESS. Docs-only changes require consistency/link review, not runtime tests.
