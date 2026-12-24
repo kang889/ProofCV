@@ -33,6 +33,10 @@ P0 preflight: check all six capabilities and local skill, record installed versi
 
 Both UI skills must be consulted before finalizing the P4 design. Reconcile suggestions against UX.md, WCAG 2.2 and actual tasks; produce one coherent design token/layout and usability decision note, not two competing interfaces. Use Playwright after actual implementation. Graphify is for developer **source code only**: index src/tests and approved technical docs only, never profiles, resumes, exports, private repositories, raw traces, secrets or generated graph artifacts in public Git. Prefer local AST/dependency tooling; don't send code/data to remote services without explicit approval. Avoid full graph refresh after unrelated small changes, and use rg/pytest as supplementary evidence.
 
+## R1–R3 upgrade preflight
+
+For the [approved intake and agentic reliability upgrade](INTAKE_AGENT_UPGRADE.md), repeat relevant usage gates against the current source: source-only Graphify impact analysis; both UI/UX Pro Max and Frontend Design before input UI changes; LangChain Skills and Context7 for version-compatible tool/structured output/graph APIs and added URL parser dependencies; local proofcv-verification for provenance; targeted Playwright CLI after R1/R2 and final focused review. Consult direct primary sources linked in the upgrade. Record actual tool usage/decisions and missing capabilities in PROGRESS; no unnecessary installations, full-suite runs, raw candidate/cloud trace data, or claims of tool use without execution.
+
 ## Codex setup
 
 - Root AGENTS.md is recognised; select current phase in BUILD.md/PROGRESS.md. [Codex workflow guide](https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex).
