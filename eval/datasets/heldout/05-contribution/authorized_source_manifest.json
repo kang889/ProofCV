@@ -1,0 +1,12 @@
+[
+  {
+    "id": "s1",
+    "kind": "confirmation",
+    "file": "s1.txt"
+  },
+  {
+    "id": "s2",
+    "kind": "document",
+    "file": "s2.txt"
+  }
+]

@@ -5,6 +5,7 @@
 .venv/
 __pycache__/
 .pytest_cache/
+pytest-cache-files-*/
 .ruff_cache/
 *.py[cod]
 *.sqlite
@@ -25,6 +26,7 @@ logs/
 traces/
 sessions/
 .playwright-cli/
+graphify-out/
 playwright-report/
 test-results/
 .streamlit/secrets.toml

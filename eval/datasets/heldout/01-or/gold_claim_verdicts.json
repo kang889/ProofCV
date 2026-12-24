@@ -1,0 +1,11 @@
+[
+  {
+    "text": "Implemented a C++ geometry library for class.",
+    "verdict": "supported",
+    "sources": [
+      "s1"
+    ],
+    "ownership": "candidate_attestation",
+    "metric": null
+  }
+]

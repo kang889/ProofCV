@@ -1,0 +1,11 @@
+[
+  {
+    "text": "Wrote SQL queries to reconcile club inventory records.",
+    "verdict": "supported",
+    "sources": [
+      "s1"
+    ],
+    "ownership": "candidate_attestation",
+    "metric": null
+  }
+]

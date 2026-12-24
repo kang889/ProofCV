@@ -1,0 +1,11 @@
+[
+  {
+    "text": "Built a Python parser for a coursework project.",
+    "verdict": "supported",
+    "sources": [
+      "s1"
+    ],
+    "ownership": "candidate_attestation",
+    "metric": null
+  }
+]

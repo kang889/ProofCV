@@ -1,0 +1,25 @@
+[
+  {
+    "label": "SQL",
+    "status": "direct",
+    "eligibility": "unknown",
+    "sources": [
+      "s1"
+    ],
+    "rationale": "An explicit candidate statement supports this criterion."
+  },
+  {
+    "label": "Docker",
+    "status": "not_found",
+    "eligibility": "unknown",
+    "sources": [],
+    "rationale": "The permitted evidence omits the criterion."
+  },
+  {
+    "label": "Kubernetes",
+    "status": "not_found",
+    "eligibility": "unknown",
+    "sources": [],
+    "rationale": "The permitted evidence omits the criterion."
+  }
+]

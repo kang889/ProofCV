@@ -1,0 +1,14 @@
+[
+  {
+    "label": "C++",
+    "category": "required",
+    "operator": "single",
+    "excerpt": "Required: C++"
+  },
+  {
+    "label": "Work authorization",
+    "category": "eligibility",
+    "operator": "single",
+    "excerpt": "Eligibility: Work authorization"
+  }
+]

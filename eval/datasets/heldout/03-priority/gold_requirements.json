@@ -1,0 +1,20 @@
+[
+  {
+    "label": "SQL",
+    "category": "required",
+    "operator": "single",
+    "excerpt": "Required: SQL"
+  },
+  {
+    "label": "Docker",
+    "category": "preferred",
+    "operator": "single",
+    "excerpt": "Preferred: Docker"
+  },
+  {
+    "label": "Kubernetes",
+    "category": "learning_outcome",
+    "operator": "single",
+    "excerpt": "Learn: Kubernetes"
+  }
+]

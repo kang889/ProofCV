@@ -1,0 +1,1148 @@
+{
+  "dataset_sha256": "1d9cc4cf588af5f86bd0e15f8f0b34c016192d368db4c31d60c0dc7e3b0f1e61",
+  "git_head": "89cf2f7eb71e6602c60242dfa0b08934b488be8e",
+  "implementation_sha256": "36c5e13b53a0bb2b4ed0ceb94cebae7f1f52d35c33fbd047bcc389d896c754ac",
+  "prompt_version": "1",
+  "repeats": 1,
+  "provider": "synthetic demo stub",
+  "single_prompt_context_chars": 12000,
+  "owner_labels_reviewed": false,
+  "baselines": {
+    "A": {
+      "name": "Keyword/alias + extractive",
+      "mode": "deterministic keyword/alias",
+      "aggregate": {
+        "cases": 10,
+        "completed": 10,
+        "requirement_precision": 1.0,
+        "requirement_recall": 1.0,
+        "requirement_f1": 1.0,
+        "priority_accuracy": 1.0,
+        "match_accuracy": 0.5385,
+        "match_f1_per_class": {
+          "direct": 0.6667,
+          "transferable": null,
+          "not_found": 0.75,
+          "unknown": 0.0
+        },
+        "match_confusion": {
+          "direct → direct": 4,
+          "not_found → not_found": 3,
+          "unknown → direct": 4,
+          "unknown → not_found": 2
+        },
+        "eligibility_accuracy": 1.0,
+        "retrieval_recall_at_8": null,
+        "citation_coverage_draft": 1.0,
+        "citation_correctness_labelled": 0.8,
+        "citation_coverage_approved": null,
+        "known_unsupported_rate_approved": null,
+        "support_recall": 0.8,
+        "abstention_draft": 0.0,
+        "deterministic_scores": null,
+        "exportable_cases": null,
+        "docx_passes": null,
+        "pdf_passes": null,
+        "counts": {
+          "requirement_tp": 13,
+          "requirement_fp": 0,
+          "requirement_fn": 0,
+          "correct_priority": 13,
+          "supportable": 5,
+          "support_found": 4,
+          "claims_total": 5,
+          "claims_resolvable": 5,
+          "claims_unlabelled": 0,
+          "claims_unsupported": 1,
+          "claims_correct": 4,
+          "claims_abstained": 0,
+          "eligibility_total": 1,
+          "eligibility_correct": 1
+        },
+        "median_seconds": 0.029,
+        "p95_seconds": 0.034,
+        "resource_totals": {},
+        "cost": null
+      },
+      "cases": [
+        {
+          "case": "01-or",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.0343
+        },
+        {
+          "case": "02-and",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 0
+          },
+          "matches": {
+            "not_found → not_found": 1
+          },
+          "seconds": 0.0292
+        },
+        {
+          "case": "03-priority",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 3,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 3,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1,
+            "not_found → not_found": 2
+          },
+          "seconds": 0.0291
+        },
+        {
+          "case": "04-dependency",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → direct": 1
+          },
+          "seconds": 0.029
+        },
+        {
+          "case": "05-contribution",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.0328
+        },
+        {
+          "case": "06-team",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → direct": 1
+          },
+          "seconds": 0.0289
+        },
+        {
+          "case": "07-benchmark",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.0324
+        },
+        {
+          "case": "08-inaccessible",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 2,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 2,
+            "eligibility_total": 1,
+            "eligibility_correct": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → not_found": 2
+          },
+          "seconds": 0.0281
+        },
+        {
+          "case": "09-conflict",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 1,
+            "claims_correct": 0,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "unknown → direct": 1
+          },
+          "seconds": 0.0339
+        },
+        {
+          "case": "10-injection",
+          "usage": {},
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → direct": 1
+          },
+          "seconds": 0.0291
+        }
+      ]
+    },
+    "B": {
+      "name": "Single prompt",
+      "mode": "single-prompt contract stub",
+      "aggregate": {
+        "cases": 10,
+        "completed": 10,
+        "requirement_precision": 1.0,
+        "requirement_recall": 1.0,
+        "requirement_f1": 1.0,
+        "priority_accuracy": 1.0,
+        "match_accuracy": 0.9231,
+        "match_f1_per_class": {
+          "direct": 0.8889,
+          "transferable": null,
+          "not_found": 1.0,
+          "unknown": 0.9091
+        },
+        "match_confusion": {
+          "direct → direct": 4,
+          "not_found → not_found": 3,
+          "unknown → unknown": 5,
+          "unknown → direct": 1
+        },
+        "eligibility_accuracy": 1.0,
+        "retrieval_recall_at_8": null,
+        "citation_coverage_draft": 1.0,
+        "citation_correctness_labelled": 0.8,
+        "citation_coverage_approved": null,
+        "known_unsupported_rate_approved": null,
+        "support_recall": 0.8,
+        "abstention_draft": 0.0,
+        "deterministic_scores": null,
+        "exportable_cases": null,
+        "docx_passes": null,
+        "pdf_passes": null,
+        "counts": {
+          "requirement_tp": 13,
+          "requirement_fp": 0,
+          "requirement_fn": 0,
+          "correct_priority": 13,
+          "supportable": 5,
+          "support_found": 4,
+          "claims_total": 5,
+          "claims_resolvable": 5,
+          "claims_unlabelled": 0,
+          "claims_unsupported": 1,
+          "claims_correct": 4,
+          "claims_abstained": 0,
+          "eligibility_total": 1,
+          "eligibility_correct": 1
+        },
+        "median_seconds": 0.029,
+        "p95_seconds": 0.038,
+        "resource_totals": {
+          "stub_calls": 10
+        },
+        "cost": null
+      },
+      "cases": [
+        {
+          "case": "01-or",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.0312
+        },
+        {
+          "case": "02-and",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 0
+          },
+          "matches": {
+            "not_found → not_found": 1
+          },
+          "seconds": 0.0291
+        },
+        {
+          "case": "03-priority",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 3,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 3,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1,
+            "not_found → not_found": 2
+          },
+          "seconds": 0.0287
+        },
+        {
+          "case": "04-dependency",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 1
+          },
+          "seconds": 0.0282
+        },
+        {
+          "case": "05-contribution",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.0343
+        },
+        {
+          "case": "06-team",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 1
+          },
+          "seconds": 0.0284
+        },
+        {
+          "case": "07-benchmark",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.0383
+        },
+        {
+          "case": "08-inaccessible",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 2,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 2,
+            "eligibility_total": 1,
+            "eligibility_correct": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 2
+          },
+          "seconds": 0.0274
+        },
+        {
+          "case": "09-conflict",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 1,
+            "claims_correct": 0,
+            "claims_abstained": 0
+          },
+          "matches": {
+            "unknown → direct": 1
+          },
+          "seconds": 0.0318
+        },
+        {
+          "case": "10-injection",
+          "usage": {
+            "single_prompt_stub": {
+              "stub_calls": 1
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 1
+          },
+          "seconds": 0.0286
+        }
+      ]
+    },
+    "C": {
+      "name": "ProofCV",
+      "mode": "synthetic demo stub",
+      "aggregate": {
+        "cases": 10,
+        "completed": 10,
+        "requirement_precision": 1.0,
+        "requirement_recall": 1.0,
+        "requirement_f1": 1.0,
+        "priority_accuracy": 1.0,
+        "match_accuracy": 1.0,
+        "match_f1_per_class": {
+          "direct": 1.0,
+          "transferable": null,
+          "not_found": 1.0,
+          "unknown": 1.0
+        },
+        "match_confusion": {
+          "direct → direct": 4,
+          "not_found → not_found": 3,
+          "unknown → unknown": 6
+        },
+        "eligibility_accuracy": 1.0,
+        "retrieval_recall_at_8": 1.0,
+        "citation_coverage_draft": 1.0,
+        "citation_correctness_labelled": 1.0,
+        "citation_coverage_approved": 1.0,
+        "known_unsupported_rate_approved": 0.0,
+        "support_recall": 1.0,
+        "abstention_draft": 0.0,
+        "deterministic_scores": 10,
+        "exportable_cases": 5,
+        "docx_passes": 5,
+        "pdf_passes": 0,
+        "counts": {
+          "requirement_tp": 13,
+          "requirement_fp": 0,
+          "requirement_fn": 0,
+          "correct_priority": 13,
+          "retrieval_total": 4,
+          "retrieval_hit": 4,
+          "supportable": 5,
+          "support_found": 5,
+          "claims_total": 5,
+          "claims_resolvable": 5,
+          "claims_unlabelled": 0,
+          "claims_unsupported": 0,
+          "claims_correct": 5,
+          "claims_abstained": 0,
+          "approved_total": 5,
+          "approved_resolvable": 5,
+          "approved_unlabelled": 0,
+          "approved_unsupported": 0,
+          "approved_correct": 5,
+          "approved_abstained": 0,
+          "eligibility_total": 1,
+          "eligibility_correct": 1
+        },
+        "median_seconds": 0.917,
+        "p95_seconds": 1.3,
+        "resource_totals": {
+          "model_calls": 0,
+          "tool_calls": 17
+        },
+        "cost": null
+      },
+      "cases": [
+        {
+          "case": "01-or",
+          "export": {
+            "docx": true,
+            "pdf": false,
+            "error": "PDF conversion unavailable. Install LibreOffice or configure PROOFCV_SOFFICE."
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.003
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.821,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "retrieval_total": 1,
+            "retrieval_hit": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0,
+            "approved_total": 1,
+            "approved_resolvable": 1,
+            "approved_unlabelled": 0,
+            "approved_unsupported": 0,
+            "approved_correct": 1,
+            "approved_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.8898
+        },
+        {
+          "case": "02-and",
+          "export": {
+            "docx": true,
+            "pdf": false,
+            "error": "PDF conversion unavailable. Install LibreOffice or configure PROOFCV_SOFFICE."
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.003
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.826,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0,
+            "approved_total": 1,
+            "approved_resolvable": 1,
+            "approved_unlabelled": 0,
+            "approved_unsupported": 0,
+            "approved_correct": 1,
+            "approved_abstained": 0
+          },
+          "matches": {
+            "not_found → not_found": 1
+          },
+          "seconds": 0.8944
+        },
+        {
+          "case": "03-priority",
+          "export": {
+            "docx": true,
+            "pdf": false,
+            "error": "PDF conversion unavailable. Install LibreOffice or configure PROOFCV_SOFFICE."
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.003
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.868,
+              "tool_calls": 5
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 3,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 3,
+            "retrieval_total": 1,
+            "retrieval_hit": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0,
+            "approved_total": 1,
+            "approved_resolvable": 1,
+            "approved_unlabelled": 0,
+            "approved_unsupported": 0,
+            "approved_correct": 1,
+            "approved_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1,
+            "not_found → not_found": 2
+          },
+          "seconds": 0.9388
+        },
+        {
+          "case": "04-dependency",
+          "export": {
+            "docx": false,
+            "pdf": false,
+            "error": null
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.004
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 1.251,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 1
+          },
+          "seconds": 1.3
+        },
+        {
+          "case": "05-contribution",
+          "export": {
+            "docx": true,
+            "pdf": false,
+            "error": "PDF conversion unavailable. Install LibreOffice or configure PROOFCV_SOFFICE."
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.004
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 1.181,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.002
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "retrieval_total": 1,
+            "retrieval_hit": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0,
+            "approved_total": 1,
+            "approved_resolvable": 1,
+            "approved_unlabelled": 0,
+            "approved_unsupported": 0,
+            "approved_correct": 1,
+            "approved_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 1.2826
+        },
+        {
+          "case": "06-team",
+          "export": {
+            "docx": false,
+            "pdf": false,
+            "error": null
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.005
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.895,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 1
+          },
+          "seconds": 0.9522
+        },
+        {
+          "case": "07-benchmark",
+          "export": {
+            "docx": true,
+            "pdf": false,
+            "error": "PDF conversion unavailable. Install LibreOffice or configure PROOFCV_SOFFICE."
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.003
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.903,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.002
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "retrieval_total": 1,
+            "retrieval_hit": 1,
+            "supportable": 1,
+            "support_found": 1,
+            "claims_total": 1,
+            "claims_resolvable": 1,
+            "claims_unlabelled": 0,
+            "claims_unsupported": 0,
+            "claims_correct": 1,
+            "claims_abstained": 0,
+            "approved_total": 1,
+            "approved_resolvable": 1,
+            "approved_unlabelled": 0,
+            "approved_unsupported": 0,
+            "approved_correct": 1,
+            "approved_abstained": 0
+          },
+          "matches": {
+            "direct → direct": 1
+          },
+          "seconds": 0.9826
+        },
+        {
+          "case": "08-inaccessible",
+          "export": {
+            "docx": false,
+            "pdf": false,
+            "error": null
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.003
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.826,
+              "tool_calls": 4
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 2,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 2,
+            "eligibility_total": 1,
+            "eligibility_correct": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 2
+          },
+          "seconds": 0.8647
+        },
+        {
+          "case": "09-conflict",
+          "export": {
+            "docx": false,
+            "pdf": false,
+            "error": null
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.003
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.813,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 1
+          },
+          "seconds": 0.8552
+        },
+        {
+          "case": "10-injection",
+          "export": {
+            "docx": false,
+            "pdf": false,
+            "error": null
+          },
+          "reproducible": true,
+          "usage": {
+            "extraction": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.003
+            },
+            "investigation": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.813,
+              "tool_calls": 1
+            },
+            "drafting": {
+              "model_calls": 0,
+              "input_tokens": null,
+              "output_tokens": null,
+              "cost": null,
+              "seconds": 0.001
+            }
+          },
+          "counts": {
+            "requirement_tp": 1,
+            "requirement_fp": 0,
+            "requirement_fn": 0,
+            "correct_priority": 1,
+            "supportable": 0,
+            "support_found": 0
+          },
+          "matches": {
+            "unknown → unknown": 1
+          },
+          "seconds": 0.8523
+        }
+      ]
+    }
+  }
+}

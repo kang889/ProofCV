@@ -1,0 +1,8 @@
+[
+  {
+    "label": "Python or C++",
+    "category": "required",
+    "operator": "OR",
+    "excerpt": "Required: Python or C++"
+  }
+]

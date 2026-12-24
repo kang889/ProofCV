@@ -1,0 +1,3 @@
+Required: SQL
+Preferred: Docker
+Learn: Kubernetes

@@ -1,0 +1,7 @@
+[
+  {
+    "id": "s1",
+    "kind": "dependency",
+    "file": "s1.txt"
+  }
+]

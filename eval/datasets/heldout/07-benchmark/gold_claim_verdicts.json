@@ -1,0 +1,26 @@
+[
+  {
+    "text": "Performed Benchmarking at 24 ms over 100 local synthetic requests.",
+    "verdict": "supported",
+    "sources": [
+      "s1"
+    ],
+    "ownership": "candidate_attestation",
+    "metric": {
+      "value": "24",
+      "unit": "ms",
+      "scope": "100 local synthetic requests"
+    }
+  },
+  {
+    "text": "Cut production latency by 40%.",
+    "verdict": "rejected",
+    "sources": [],
+    "ownership": "unknown",
+    "metric": {
+      "value": "40",
+      "unit": "%",
+      "scope": "production"
+    }
+  }
+]

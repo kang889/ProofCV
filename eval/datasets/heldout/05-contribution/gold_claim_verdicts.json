@@ -1,0 +1,11 @@
+[
+  {
+    "text": "I implemented Python data preprocessing on the class team.",
+    "verdict": "supported",
+    "sources": [
+      "s1"
+    ],
+    "ownership": "candidate_attestation",
+    "metric": null
+  }
+]

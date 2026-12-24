@@ -1,0 +1,11 @@
+[
+  {
+    "label": "Python",
+    "status": "direct",
+    "eligibility": "unknown",
+    "sources": [
+      "s1"
+    ],
+    "rationale": "An explicit candidate statement supports this criterion."
+  }
+]
