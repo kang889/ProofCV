@@ -2,6 +2,7 @@
 
 ## Source of truth
 - Start with [BUILD.md](BUILD.md) and [PROGRESS.md](PROGRESS.md). Execute the next incomplete phase for scoped requests; when the owner requests the entire MVP, proceed sequentially through P0–P5, completing each gate before advancing. Stop only for a genuine blocker; continue independent feasible work.
+- Current next iteration: [docs/INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md), R1–R3, approved pending implementation. Follow it for low-friction intake, local-first extraction and adaptive live agent reliability; do not rebuild the MVP or silently substitute demo for live behavior.
 - For UI read [docs/UX.md](docs/UX.md); for tests/metrics read [docs/EVALUATION.md](docs/EVALUATION.md); for Codex/Kiro tools read [docs/AGENT_TOOLS.md](docs/AGENT_TOOLS.md).
 - Read repo-local proofcv-verification skill under .agents/skills or .kiro/skills as applicable; it points back to source-of-truth docs.
 
