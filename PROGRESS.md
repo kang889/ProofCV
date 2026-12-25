@@ -1,6 +1,6 @@
 # ProofCV progress
 
-The MVP runs locally. The synthetic browser and comparison runs completed. R7 offline passed; live-scale validation, independent label review and real PDF layout validation remain release gates. Current approved scope: [R9 bounded agentic resume grader](docs/R9_RESUME_GRADER.md), amended docs; implementation pending; R8 offline implementation and failed live-scale attempts are historical.
+The MVP runs locally. The synthetic browser and comparison runs completed. R7 offline passed; live-scale validation, independent label review and real PDF layout validation remain release gates. Current approved scope: [R10 evidence-appropriate assessment](docs/R10_ASSESSMENT_POLICY.md), implementation pending; R9 runtime implemented offline, older R8 live attempts historical.
 
 ## Phase gates
 
@@ -393,3 +393,12 @@ uv run --locked --no-sync python -m streamlit run src/proofcv/ui/app.py   # demo
 Upload a PDF/DOCX resume, paste a job posting, click **Analyse resume**, read the Resume match and rubric, select any requirement for its exact resume evidence.
 
 **Remaining R9 limitations:** live grading accuracy and the 3–5-call target are unverified (no paid run); the browser visual/accessibility gate is pending Playwright CLI (or owner approval to install it). Legacy R1–R8 views remain in the codebase but are not reachable from the R9 primary navigation.
+
+
+## 2026-12-26 — R10 evidence-appropriate assessment (owner approved, documentation only)
+The owner identified misleading numerical penalties for Hydra X subjective requirements and approved separate qualification, behavioral and preference assessments. Baseline [cb02e99](https://github.com/kang889/ProofCV/commit/cb02e99eb8f49c71009cfce538842105f2d1e0eb) inspected: local-only start_grade + local_criterion regex misses would be advantageous; schema lacks assessment type, rubric_rows weights required/preferred indiscriminately and results_view obscures unscored assessments. User screenshot showed 8/18 (44.4%), not an independently verified score. [R10 contract](docs/R10_ASSESSMENT_POLICY.md) maps A1–A8 original OPM/O*NET research and pinned code/library sources to concrete types, classification/prompt/validation, versioned scorer, same UI and gold tests. No runtime changes or tests made in this turn; no paid requests/ledger change. R9 baseline implementation reported above unchanged. 
+- [ ] R10.1 typed assessment_type and priority/source-complete model classification, exact mixed clauses and qualified budgeted extraction, persisted policy and pending/retry, gold classification tests.
+- [ ] R10.2 type-guided existing grading over real scoped MCP, behavioral/explicit preference evidence rules, bounded retry/tool calls, strict mocked native tests.
+- [ ] R10.3 canonical qualification-only score and qualitative N/A, pending classification/scored vs non-scored, denominator zero N/A, legacy score compatibility.
+- [ ] R10.4 same Results, grouped readable qualitative evidence/priority and shared detail, affected UI/visual checks. Only targeted offline tests and no live claims; actual future live-model semantic accuracy requires fresh approval.
+Use [R10 Kiro/Codex prompt](docs/R10_KIRO_PROMPT.md), not R9-only instructions. Docs-only commit; implementation pending.

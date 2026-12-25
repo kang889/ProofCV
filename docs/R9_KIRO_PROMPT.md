@@ -1,5 +1,7 @@
 # Kiro implementation prompt — ProofCV R9 (amended)
 
+> Historical R9 implementation prompt. For current owner-approved work use [R10_KIRO_PROMPT.md](R10_KIRO_PROMPT.md) and [R10_ASSESSMENT_POLICY.md](R10_ASSESSMENT_POLICY.md) instead. Do not rebuild R9.
+
 Pull the latest main and run this from the repository root. **Disregard the previous R9 prompt that removed LangGraph/MCP.**
 
 ```text

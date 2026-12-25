@@ -1,5 +1,7 @@
 # R9 — Simple resume grading with bounded agentic orchestration and readable UI (amended owner direction)
 
+> **R10 supersession:** R9 is the implemented baseline; for the current approved evidence-appropriate classification/scoring/UI amendment, follow [R10](R10_ASSESSMENT_POLICY.md) and its prompt. Retain R9 graph/MCP and source/readability invariants, but R10 overrides score-all-required/preferred and rubric extraction details. Historical R9 scores keep their policy.
+
 **Current implementation scope (2026-12-26).** Pivot ProofCV from repeated autonomous resume investigation/drafting to a simple candidate-side resume grading product, **retaining genuine LangGraph, LangChain and local MCP at runtime** to demonstrate agentic engineering. The owner clarified that every exposed screen must be easily readable and understandable, not just Results. This amended contract supersedes the initial R9 proposal that removed MCP and LangGraph. This is the primary workflow, not another patch to R8 or a second competing wizard. Start from [main 9dbae69](https://github.com/kang889/ProofCV/commit/9dbae69c54b39a40e33bc7d280a59d60732bc1fb). The prior [R8 live results](../PROGRESS.md) record two 24-call attempts with four unassessed criteria each; the fair-share correction passed offline but the live completion gate remains unpassed. Preserve that historical record. Do not claim a live success or that new R9 targets were achieved. Do not redo legacy R8 scale tests to implement R9.
 
 ## 1. Definition of done and explicit non-goals
