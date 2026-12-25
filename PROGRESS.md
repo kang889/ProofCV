@@ -238,3 +238,18 @@ Prior R5 small-case live evidence remains valid, scale gate stays open at defaul
 - `skills-ref` official validator not installed; SKILL.md validated manually against the Agent Skills spec (frontmatter, name, description, < 500-line body). Owner consent needed to install the validator for an automated check.
 - Release assets built from an uncommitted throwaway tree. A real release requires the owner to commit these files, create a reviewed tag, re-run the build with `-Tag <tag>`, and choose a LICENSE. No tag, release or license was created (D8 gate). R5 17-criterion scale gate remains open and independent of R6; a UI release should label the small-case live evidence and scale limitation.
 
+
+
+## 2026-12-25 — R7 investigation reliability and scalability (owner-approved; pending)
+
+Reviewed [1c75c1c](https://github.com/kang889/ProofCV/commit/1c75c1c1861878568444b9c7626ef51a76e520c6) and owner screenshot: model Ready, 15 criteria extracted (6 duties, 9 required), 15 Unknown, 4/15 reported assessed, selected row `tool_budget`, 11 pending, disabled retry due call limit. Exact first tool-limit subtype/call sequence requires local trace. Source confirms fixed 12/24 model budgets, 4 per-target/60 tool caps, no reserved final assessment route, tool_budget missing from recoverable set and incorrect placeholder-based progress; partial UI wording contradicts full-denominator scorer. R5 previous 17-criterion live scale was 8 assessed, 9 pending, 7/9 supported exact, 12 calls, 26.79s estimated US$0.035904; small live runs passed. R6 did not alter orchestration. Do not infer candidate fit from this partial run.
+
+Plan approved: [R7 detailed contract + S1–S7 source ledger](docs/INVESTIGATION_RELIABILITY.md) (LangGraph conditional routing and persistence, actual OpenAI tool_choice none / strict structured results, existing LangChain provider, SQLite transactions, local MCP/immutable spans, existing eval, Streamlit status). Planner caps and targets are hypotheses to test rather than observed results. No provider/model replacement, new feature or paid testing without separate explicit R7 budget.
+
+- [ ] R7.1 Dynamic bounded per-run plan and fair final/downstream reservation with cumulative atomic attempts.
+- [ ] R7.2 Forced strict final assessment using actual observed evidence at boundary and accurate accepted-vs-pending semantics.
+- [ ] R7.3 Scoped dedup/revalidated reuse and pending-only durable resume with explicit bounded extension.
+- [ ] R7.4 Correct partial score/progress and retry gating; preserve full rubric and claim approval.
+- [ ] R7.5 Focused offline 15–20-case graph/HTTP/MCP/UI/export tests and one authorized measured scale live E2E; R5 actual 17-case gate remains separately tracked.
+
+This entry is docs-only research/planning. Repository code inspected; no runtime code changed, no tests executed, no paid requests or owner private data accessed. Do not claim R7 implemented, scale working or stable downloadable release before actual gates. R6 visual/validator/clean-install and release permissions remain recorded.

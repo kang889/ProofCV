@@ -2,6 +2,8 @@
 
 ProofCV is a local workbench for tailoring a technical resume. Review a job's requirements, investigate selected evidence, confirm the proposed claims, and download a resume with a separate private evidence report.
 
+**Current limitation:** small official OpenAI synthetic live runs passed, but the previous 17-criterion scale run and a 15-criterion owner run stopped at investigation limits. A Ready model is not a complete application analysis. R7 [reliability plan](docs/INVESTIGATION_RELIABILITY.md) is approved and pending; do not interpret provisional 0% with Unknown/pending results as candidate fit. Keep saved inputs; do not repeatedly restart paid investigations to work around the limit.
+
 ## Run locally (actual agent)
 
 Use Python 3.13 and uv. From the repository root in PowerShell:
@@ -107,4 +109,4 @@ playwright-cli -s=proofcv close
 
 Use `tests/e2e/intake.js` with a separate fresh synthetic store to check uploads, failed optional imports and evidence reuse.
 
-See the [implementation contract](BUILD.md), [UX contract](docs/UX.md), [distribution plan](docs/DISTRIBUTION.md), [developer setup](docs/AGENT_TOOLS.md), and [progress log](PROGRESS.md).
+See the [implementation contract](BUILD.md), [UX contract](docs/UX.md), [distribution plan](docs/DISTRIBUTION.md), [R7 reliability plan](docs/INVESTIGATION_RELIABILITY.md), [developer setup](docs/AGENT_TOOLS.md), and [progress log](PROGRESS.md).

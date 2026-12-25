@@ -4,6 +4,8 @@ Baseline: [81cfb6a — improve extraction](https://github.com/kang889/ProofCV/co
 
 **Current implementation status (2026-12-25):** [PROGRESS measured results](../PROGRESS.md#r5-paid-synthetic-validation) records passing minimal and two passing small end-to-end live synthetic gates; the 17-criterion default-budget run was incomplete (8 assessed, 9 pending). Larger-scale test awaits owner authorization. R6 [UX](UX.md#r6--evidence-investigation-workspace-approved-pending) and [distribution](DISTRIBUTION.md) are independent, owner-approved presentation/packaging work; do not change model, budgets or security for R6. The root-cause evidence below describes the original pre-R5 state, not current test results.
 
+**R7 follow-up:** [Investigation reliability and scalability](INVESTIGATION_RELIABILITY.md) supersedes the fixed-default orchestration and partial progress/score behavior after the confirmed 15-criterion failure. Keep R5 official Responses, qualification, security and verification contracts. R5 small-scale passes remain valid; original 17-label scale gate remains open. R7 offline first and separate owner approval for measured new live test; do not repeat provider migration or change the model.
+
 ## 1. Actual evidence and root causes
 
 The latest [progress log](../PROGRESS.md#r4-live-synthetic-results) records:
