@@ -1,4 +1,6 @@
-# R8 — Final reliability, candidate facts and complete resume (owner-approved; implementation pending)
+# R8 — Final reliability, candidate facts and complete resume (historical contract)
+
+**Superseded for the primary workflow by [R9 simplified resume grader](R9_RESUME_GRADER.md).** R8 offline implementation was reported; the required live scale gate did not pass. Preserve historical results and safeguards, but do not execute this scope or its paid live command for R9. The earlier allowance is not new spend authorization.
 
 **Goal:** a realistic 20+ requirement posting completes investigation, produces a complete evidence-backed tailored resume, supports interruption/recovery, and exports a validated DOCX (and PDF where the configured converter is actually available). This is the final corrective iteration, not a new product or a redesign. The user approved R8 on 2026-12-25, including a maximum **US$0.25 cumulative synthetic live API-testing allowance** across all R8 qualification, calls, retries and debugging. No paid calls in documentation work. Offline first. No other model, provider, framework, feature, paid tooling or publication.
 
