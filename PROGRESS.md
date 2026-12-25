@@ -1,6 +1,6 @@
 # ProofCV progress
 
-The MVP runs locally. The synthetic browser and comparison runs completed. R7 offline passed; live-scale validation, independent label review and real PDF layout validation remain release gates. Current approved scope: [R9 simplified resume grader](docs/R9_RESUME_GRADER.md), implementation pending; R8 offline implementation and failed live-scale attempts are historical.
+The MVP runs locally. The synthetic browser and comparison runs completed. R7 offline passed; live-scale validation, independent label review and real PDF layout validation remain release gates. Current approved scope: [R9 bounded agentic resume grader](docs/R9_RESUME_GRADER.md), amended docs; implementation pending; R8 offline implementation and failed live-scale attempts are historical.
 
 ## Phase gates
 
@@ -345,13 +345,10 @@ uv run --locked python -m proofcv.live_check --stage r8 --allow-paid --max-usd 0
 All other R8 behaviour (24-criterion completion, truthful pending, numeric literals, complete multi-entry draft, scoring/coverage, persistent cumulative cap) is proven on the production path offline and the live evidence invariants held in the two real runs.
 
 
-## R9 — approved architecture and rubric UI simplification (2026-12-26)
-
-**Status: docs updated; runtime not yet implemented.** Owner approved simplified resume-only evaluation and rubric-first results after the previous UI and agentic investigation proved too complex. Baseline [9dbae69](https://github.com/kang889/ProofCV/commit/9dbae69c54b39a40e33bc7d280a59d60732bc1fb) inspected: prior live attempts stopped after 24 calls with four pending; current `review_view` repeats expanded line claims, existing `evidence_workspace` has selectable table without earned points, `score` is deterministic aggregate. See [R9 contract](docs/R9_RESUME_GRADER.md) and [Kiro prompt](docs/R9_KIRO_PROMPT.md). Keep historical R8 results as recorded; do not rerun old gates. No new paid allowance, no paid calls or runtime tests during documentation. The prior R8 reserved amount and remainder are historical, not fresh authorization.
-
-- [ ] R9.1: one-click resume plus posting intake and fixed automatic grading workflow with saved inputs, no MCP or legacy drafting.
-- [ ] R9.2: source-bound complete rubric and independently assessed resume-only grades over bounded structured batches; strict ID/source/version validation, explicit pending.
-- [ ] R9.3: shared deterministic score and per-row earned/max, explicit eligibility and unscored criteria, truthful pending.
-- [ ] R9.4: one clear Results page: overall score, full-width rubric table, one selected evidence detail; targeted offline tests/visual check and measured model attempts (stubs not live).
-
-Docs-only path/link/consistency checks. Real live validation for the new workflow remains unverified and requires separate owner-approved spend. Do not claim R9 implemented or published; no changes to application code.
+## R9 — amended architecture and whole-product readability (2026-12-26)
+**Status: documentation amended; runtime implementation and validation pending.** Owner approved simplified resume-only evaluation and rubric-first results after old interactive investigation/draft flow proved too complex; then clarified genuine agentic workflow (LangChain/LangGraph/MCP) must remain and every page must be easily readable. Initial R9 no-MCP proposal at [b44eeac](https://github.com/kang889/ProofCV/commit/b44eeace3a0228c2b21926ca82de464569ec3e84) is superseded. Baseline [9dbae69](https://github.com/kang889/ProofCV/commit/9dbae69c54b39a40e33bc7d280a59d60732bc1fb): two live attempts stopped at 24 model calls with four pending; current review repeats expanded line claims; existing evidence workspace has selectable table, scorer deterministic aggregate. Existing code inspected: graph/provider (turn/structured), MCP server FastMCP/stdio client (32 item ceiling), EvidenceTools/index exact source and pinned versions. New G8–G10 official source ledger adds bounded graph, true MCP tool calls, native model tool/structured output, whole-product form/error/progress/readability/accessibility and visual references. See [canonical contract](docs/R9_RESUME_GRADER.md) and [amended Kiro prompt](docs/R9_KIRO_PROMPT.md).
+- [ ] R9.1: one-click resume + posting; compiled grade-specific graph, actual scoped bulk local MCP evidence retrieval with validated complete pages, at most one justified optional native model-selected exact-context follow-up; no legacy investigation/draft.
+- [ ] R9.2: complete source-bound rubric and strict independent grade batches; exact source/version/check IDs, explicit pending; real transport and scripted native direct/optional paths, bounds persisted, targeted actual attempt counts (3–5 typical target not measured).
+- [ ] R9.3: canonical per-row and overall scoring, separate eligibility/unscored, truthful pending.
+- [ ] R9.4: every exposed screen/state readable: inputs, progress, results/reopened, error/partial, settings/legacy if present; overall score, full-width rubric, one selected detail; focused actual rendering/screenshots/keyboard/mobile/reflow and test gates.
+Docs-only consistency review; no runtime implementation, paid calls or runtime tests performed in this documentation amendment. R8 cumulative reserved US$0.169626 / recorded remaining US$0.080374 unchanged and historical, not fresh permission. R9 live quality/performance and actual visual verification remain unproven. Do not rerun old R8 gates or claim completed implementation; the agent must implement and record real focused offline results first.
