@@ -137,6 +137,7 @@ class Proposition(Record):
 
 class ResumeLine(Record):
     section: Literal["Education", "Experience", "Projects", "Technical Skills"]
+    entry: str = Field(default="", max_length=180, pattern=r"^[^\r\n]*$")
     text: str = Field(min_length=1, max_length=500, pattern=r"^[^\r\n]+$")
     propositions: tuple[Proposition, ...] = Field(min_length=1, max_length=6)
     requirement_ids: tuple[str, ...] = Field(default=(), max_length=10)
@@ -228,7 +229,7 @@ class Run(Record):
     trace: tuple[dict, ...] = ()
     budgets: dict = Field(default_factory=dict)
     usage: dict = Field(default_factory=dict)
-    status: Literal["extracted", "investigated", "review", "approved", "exported"] = "extracted"
+    status: Literal["extracted", "partial", "investigated", "review", "approved", "exported"] = "extracted"
     warnings: tuple[str, ...] = ()
     extraction: dict = Field(default_factory=dict)
     pending_requirements: tuple[str, ...] = ()

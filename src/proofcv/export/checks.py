@@ -10,8 +10,14 @@ from proofcv.workflow.state import WorkflowError
 
 
 def expected(profile: Profile, draft: Draft) -> list[str]:
-    return [profile.name, *([profile.contact] if profile.contact else []), *map(str, profile.links),
-            *(element for label, lines in sections(draft) for element in (label, *lines))]
+    elements = [profile.name, *([profile.contact] if profile.contact else []), *map(str, profile.links)]
+    for label, entries in sections(draft):
+        elements.append(label)
+        for entry, lines in entries:
+            if entry:
+                elements.append(entry)
+            elements.extend(lines)
+    return elements
 
 
 def normalize(text: str) -> str:

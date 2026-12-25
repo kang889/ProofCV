@@ -6,10 +6,11 @@ from pydantic import Field
 
 from proofcv.evidence.index import read_span, search, tokens
 from proofcv.schemas import Claim, Draft, Kind, Profile, Record, Run, SourceType, Status, Verdict, digest
+from proofcv.workflow.literals import identifier_tokens, measured_numbers
 from proofcv.workflow.measurements import conflicting_durations
 from proofcv.workflow.state import WorkflowError
 
-NUMBER = re.compile(r"(?<!\w)\d[\d,]*(?:\.\d+)?%?")
+NUMBER = re.compile(r"(?<!\w)\d[\d,]*(?:\.\d+)?%?")  # legacy raw-digit matcher, retained for related-context tokens
 QUALIFIERS = re.compile(r"\b(local|synthetic|simulated|prototype|staging|pilot|offline|single[- ]threaded)\b", re.I)
 ATTRIBUTION = re.compile(r"\b(?:built|implemented|designed|led|owned|managed|developed|authored|shipped|"
                          r"deployed|created|maintained|achieved|improved|optimized|reduced|increased)\b", re.I)
@@ -37,7 +38,10 @@ def evidence_for(store, run_id, claim):
 def deterministic(claim: Claim, evidence: dict) -> str:
     if UNSAFE_TEXT.search(claim.text) or any(ord(char) < 32 for char in claim.text):
         return "The line contains a link, command-like content or a control character."
-    numbers = set(NUMBER.findall(claim.text))
+    # Measured quantities are checked for numeric fidelity; technology/version identifiers and
+    # dates (C++20, Python 3.12, a year) are verified as whole tokens, not stray digits (R8.3).
+    numbers = measured_numbers(claim.text)
+    line_identifiers = identifier_tokens(claim.text)
     attributed = False
     all_proposition_numbers = set()
     for proposition in claim.propositions:
@@ -45,10 +49,14 @@ def deterministic(claim: Claim, evidence: dict) -> str:
         if all(span.evidence_kind == Kind.DEPENDENCY for _, span in sources):
             return "A dependency declaration does not establish implementation."
         excerpts = [span.excerpt.casefold() for _, span in sources]
-        prop_numbers = set(NUMBER.findall(proposition.text))
+        prop_numbers = measured_numbers(proposition.text)
         all_proposition_numbers.update(prop_numbers)
-        if not prop_numbers <= set().union(*(set(NUMBER.findall(text)) for text in excerpts)):
+        if not prop_numbers <= set().union(*(measured_numbers(text) for text in excerpts)):
             return "A number or percent sign differs from the cited evidence."
+        # A version or date token (e.g. C++20) must appear verbatim in the cited evidence,
+        # so a year 2020 cannot stand in for C++20 and C++20 cannot become C++23.
+        if not identifier_tokens(proposition.text) <= set().union(*(identifier_tokens(text) for text in excerpts)):
+            return "A technology version or date differs from the cited evidence."
         owned = [evidence[span_id] for span_id in proposition.ownership_ids]
         if any(span.evidence_kind != Kind.OWNERSHIP for _, span in owned):
             return "The ownership reference does not describe a contribution."
@@ -75,6 +83,8 @@ def deterministic(claim: Claim, evidence: dict) -> str:
                 return "The line drops a qualifier such as local or synthetic."
     if not numbers <= all_proposition_numbers:
         return "A number in the rendered line is absent from the atomic propositions."
+    if not line_identifiers <= set().union(set(), *(identifier_tokens(prop.text) for prop in claim.propositions)):
+        return "A technology version or date in the rendered line is absent from the atomic propositions."
     if ATTRIBUTION.search(claim.text) and not attributed:
         return "The rendered line needs evidence of the candidate's contribution."
     if not attributed:
@@ -104,7 +114,7 @@ def verification_input(store, run, claim, provider) -> VerificationInput | Claim
                if item.status in {Status.DIRECT, Status.TRANSFERABLE} and set(item.span_ids) & evidence.keys()}
     labels = {item.requirement_id: item.label for item in run.requirements if item.requirement_id in matches}
     related = []
-    if NUMBER.search(claim.text):
+    if measured_numbers(claim.text):
         query = " ".join(dict.fromkeys(tokens(claim.text)))[:200]
         related = [(source, span) for source, span in search(store, run.run_id, query, 8)
                    if span.span_id not in evidence]

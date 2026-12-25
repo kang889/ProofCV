@@ -13,10 +13,21 @@ SECTIONS = ("Education", "Experience", "Projects", "Technical Skills")
 
 
 def sections(draft: Draft):
+    # R8.4: group each section's claims by entry heading in first-seen order so the exported
+    # document shows every entry (degree, role, project) with its bullets, not a flat list.
     for section in SECTIONS:
-        lines = [claim.text for claim in draft.claims if claim.section == section]
-        if lines:
-            yield section, lines
+        claims = [claim for claim in draft.claims if claim.section == section]
+        if not claims:
+            continue
+        entries: list[tuple[str, list[str]]] = []
+        index: dict[str, int] = {}
+        for claim in claims:
+            key = claim.entry.strip()
+            if key not in index:
+                index[key] = len(entries)
+                entries.append((key, []))
+            entries[index[key]][1].append(claim.text)
+        yield section, entries
 
 
 def add_link(paragraph, url: str):
@@ -75,10 +86,15 @@ def render(profile: Profile, draft: Draft, *, compact: bool = False) -> bytes:
         document.add_paragraph(profile.contact)
     for url in profile.links:
         add_link(document.add_paragraph(), str(url))
-    for label, lines in sections(draft):
+    for label, entries in sections(draft):
         document.add_heading(label, level=1)
-        for line in lines:
-            document.add_paragraph(f"•  {line}", style="Resume bullet")
+        for entry, lines in entries:
+            if entry:
+                paragraph = document.add_paragraph()
+                run = paragraph.add_run(entry)
+                run.bold = True
+            for line in lines:
+                document.add_paragraph(f"•  {line}", style="Resume bullet")
     output = BytesIO()
     document.save(output)
     return output.getvalue()

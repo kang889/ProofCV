@@ -10,6 +10,7 @@ from langsmith import tracing_context
 from proofcv.evidence import mcp_client
 from proofcv.evidence.index import authorized_sources
 from proofcv.schemas import Match, Run, SourceType, Status
+from proofcv.workflow import budget
 from proofcv.workflow.investigate import (
     AssessmentWire, BatchAssessment, alternatives, clean_result, demo_turn, finish_schema, groups_for,
     model_messages, native_assessment, shortlist, targeted_schema, unknown, validate_assessment,
@@ -79,6 +80,20 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
     demo = settings.provider == "demo"
     native = not demo and settings.is_official_openai
     allowed = {item["function"]["name"] for item in schemas}
+    # R8.1: the investigation model-call cap, used to give each group a fair exploration share and
+    # reserve one final-assessment slot for the current group and each untouched future group so
+    # early groups cannot starve later finals.
+    investigation_cap = budget.effective(settings, run.budgets, budget.group_count(len(run.requirements))).investigation
+
+    def fair_exploration(state):
+        # Exploration calls this group may spend before it must finalize, so the sum across all
+        # groups (each also needing one final) fits the cap even if an early group is inefficient.
+        groups_left = len(state["groups"]) - state["position"]
+        remaining = investigation_cap - store.model_attempts(run.run_id).get("investigation", 0)
+        # Reserve one final per still-unfinalized group (this one included); the rest is this
+        # group's share of exploration, capped by the per-group exploration quota.
+        share = (remaining - groups_left) // max(groups_left, 1)
+        return max(0, min(EXPLORATION_QUOTA, share))
 
     def current(state):
         return state["groups"][state["position"]]
@@ -150,6 +165,11 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
             return {"stop_reason": state["halt"]}
         if monotonic() >= deadline:
             return {"stop_reason": "wall_time_limit", "halt": "wall_time_limit"}
+        # R8.1: before spending another model call, enforce this group's fair share of the remaining
+        # investigation budget so later groups keep a slot to finalize. When the share is spent and
+        # evidence has been observed, route straight to finalize — no wasted exploration turn.
+        if not demo and state["observed_tool"] and state["attempts"] >= fair_exploration(state):
+            return {"reply": None, "force": "exploration_quota"}
         group = current(state)
         if demo:
             reply = demo_turn(state, group[0], incomplete)
@@ -191,9 +211,10 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
             return correct(state, "invalid_assessment") if result["stop_reason"] == "invalid_assessment" else result
         if action["name"] not in allowed:
             return correct(state, "invalid_model_action")
-        # R7.2: once exploration quota is spent but real evidence exists, finalize from it
-        # instead of requesting another tool and risking a budget stop that drops the work.
-        if not demo and state["observed_tool"] and state["attempts"] >= EXPLORATION_QUOTA:
+        # R8.1: if this group has no budget left for exploration (its fair share is 0), finalize now
+        # from whatever is observed — a conservative assessed Unknown — rather than spending the
+        # last reserved slots and leaving later groups pending.
+        if not demo and fair_exploration(state) == 0:
             return {"reply": None, "force": "exploration_quota"}
         return {"reply": reply}
 
@@ -309,7 +330,10 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
                        for row in run.requirements if row.requirement_id in remaining]
         store.save_run(result_run(run, provider, [*matches, *interrupted], trace, [*pending, *remaining], started))
         if on_progress:
-            on_progress(len(matches), len(run.requirements))
+            # R8.1: report genuinely assessed criteria, not placeholder/pending Match rows.
+            pending_ids = set(pending)
+            assessed = sum(item.requirement_id not in pending_ids for item in matches)
+            on_progress(assessed, len(run.requirements))
         return {"position": state["position"] + 1, "matches": matches, "pending": pending, "trace": trace}
 
     return (StateGraph(Investigation)
@@ -339,9 +363,14 @@ def result_run(run, provider, matches, trace, pending, started):
     usage["seconds"] = round((previous.get("seconds") or 0) + monotonic() - started, 3)
     usage["tool_calls"] = sum("action" in item for item in trace)
     matches = {item.requirement_id: item for item in matches}
+    # R8.1: a run with any pending (unassessed) requirement is not finished; it stays "partial"
+    # so drafting, scoring headline, approval and export are all blocked until every required
+    # assessment completes. Resume continues only the pending items.
+    pending = tuple(dict.fromkeys(pending))
     return run.model_copy(update={
         "matches": tuple(matches[row.requirement_id] for row in run.requirements if row.requirement_id in matches),
-        "trace": tuple(trace), "status": "investigated", "pending_requirements": tuple(dict.fromkeys(pending)),
+        "trace": tuple(trace), "status": "investigated" if not pending else "partial",
+        "pending_requirements": pending,
         "budgets": {**run.budgets, "per_requirement": settings.per_requirement, "per_job": settings.per_job,
                     "wall_seconds": settings.wall_seconds, "investigation_calls": settings.investigation_calls,
                     "model_calls": settings.model_calls, "max_output_tokens_per_call": settings.max_output_tokens},

@@ -261,7 +261,7 @@ def analyse_view(store, settings, profile, current):
         st.info("Your posting is saved. Add a criterion from its text or re-extract the saved posting.")
         if st.session_state.get("reextracted") == (run.run_id, 0):
             st.caption("Re-extraction found no classified criteria. Review the saved text below.")
-    if run.status in {"investigated", "review", "approved", "exported"}:
+    if run.status in {"partial", "investigated", "review", "approved", "exported"}:
         with st.expander("Edit requirements"):
             requirements_form(store, settings, profile, run, posting)
     else:
@@ -411,8 +411,10 @@ def evidence_workspace(store, settings, profile, run, posting, draft):
                     st.error(str(exc))
             if exhausted:
                 st.caption("This analysis reached its call limit. Its completed evidence remains available.")
-        if not any(match.status in {Status.DIRECT, Status.TRANSFERABLE} for match in run.matches):
-            return
+        # R8.1: never draft/score/export from an unfinished investigation. Completed evidence and
+        # the retry path above stay available, but generation waits until every criterion is assessed.
+        st.info("Finish assessing every criterion before generating a resume.")
+        return
     if draft:
         if st.button("Open draft", type="primary"):
             go("Review & export")
@@ -470,10 +472,13 @@ def review_view(store, settings, candidate, current):
                     st.text(profile.contact)
                 for url in profile.links:
                     st.text(str(url))
-            for label, lines in sections(draft):
+            for label, entries in sections(draft):
                 st.markdown(f"**{label}**")
-                for line in lines:
-                    st.text(f"• {line}")
+                for entry, lines in entries:
+                    if entry:
+                        st.markdown(f"*{entry}*")
+                    for line in lines:
+                        st.text(f"• {line}")
             if not draft.claims:
                 st.warning("The run found no lines that could be proposed. Add evidence in Inputs and analyse again.")
     with evidence:

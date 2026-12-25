@@ -22,6 +22,7 @@ from proofcv.storage import Storage
 from proofcv.workflow.drafting import attest, generate, revise
 from proofcv.workflow.graph import STOP_REASONS, investigate
 from proofcv.workflow.provider import PaidBudget, Provider, ProviderError, STATUS_ERRORS
+from proofcv.workflow.ledger import Ledger, R8_CEILING
 from proofcv.workflow.scoring import score_run
 from proofcv.workflow.service import start_run
 from proofcv.workflow.state import WorkflowError
@@ -44,6 +45,161 @@ SCALE_SUPPORTED = {
     "Bash": "Wrote Bash scripts for local practice workflows.",
 }
 SCALE_ABSENT = ("Kubernetes", "Terraform", "Redis", "Snowflake", "Grafana", "Rust", "Figma")
+
+# R8.6: a realistic 24-criterion posting with duties, required (incl. one OR and one AND pair),
+# preferred and eligibility, plus truly absent required skills. The exact labels let the local
+# extractor parse exactly 24 criteria deterministically with no model extraction call.
+R8_DUTIES = ("Write Python scripts", "Review teammates' pull requests",
+             "Write unit tests for the service", "Maintain project documentation")
+R8_REQUIRED_SINGLE = {
+    "SQLite": "Stored the practice application's records in SQLite.",
+    "HTML": "Built an HTML form for the practice inventory page.",
+    "CSS": "Styled the practice inventory page with CSS.",
+    "Excel": "Maintained an Excel workbook to reconcile synthetic inventory records.",
+    "Pandas": "Used Pandas to clean synthetic inventory tables.",
+    "Bash": "Wrote Bash scripts for local practice workflows.",
+    "Linux": "Ran the practice application on a local Linux workstation.",
+    "JSON": "Parsed JSON exports from the synthetic inventory system.",
+    "REST APIs": "Called REST APIs from the practice inventory client.",
+}
+R8_PREFERRED = {
+    "Docker": None,  # team-only evidence, must not be credited Direct
+    "Pytest": "Wrote Pytest cases for the inventory service.",
+    "Markdown": "Wrote the project notes in Markdown.",
+}
+R8_ABSENT = ("Kubernetes", "Terraform", "Redis", "Snowflake", "Rust")
+R8_ELIGIBILITY = "Eligibility: Authorized to work locally"
+
+
+def r8_posting() -> tuple[str, dict]:
+    # Explicit "Required:"/"Preferred:" lines let the local extractor split OR/AND alternatives;
+    # bulleted lines under headings cover the single criteria. Total: 24 criteria.
+    lines = ["Responsibilities", *(f"- {d}" for d in R8_DUTIES),
+             "Requirements",
+             "Required: Python or C++",      # OR alternative
+             "Required: SQL and Git",        # AND pair
+             *(f"- {label}" for label in R8_REQUIRED_SINGLE),
+             *(f"- {label}" for label in R8_ABSENT),
+             "Preferred qualifications", *(f"- {label}" for label in R8_PREFERRED),
+             R8_ELIGIBILITY]
+    return "\n".join(lines), {}
+
+
+async def r8_run(settings: Settings, provider: Provider, metrics: dict):
+    job, _ = r8_posting()
+    with TemporaryDirectory(prefix="proofcv-r8-") as folder:
+        store = Storage(Path(folder) / "proofcv.sqlite3")
+        store.initialize()
+        # Multi-entry master resume: Education, two Experience entries, two Projects, Skills.
+        master_text = "\n".join([
+            "Education",
+            "BSc Computer Science, State University, 2024.",
+            "Relevant coursework: data structures and databases.",
+            "Experience",
+            "Acme intern: wrote Python scripts for a synthetic inventory service.",
+            "Acme intern: wrote unit tests and reviewed teammates' pull requests.",
+            "Beta co-op: wrote SQL queries and tracked revisions with Git.",
+            "Beta co-op: ran the service on a local Linux workstation.",
+            "Projects",
+            "Inventory tool: built an HTML form and styled it with CSS.",
+            "Inventory tool: stored records in SQLite and cleaned tables with Pandas.",
+            "Inventory tool: parsed JSON exports and called REST APIs from the client.",
+            "Automation: wrote Bash scripts and an Excel reconciliation workbook.",
+            "Automation: wrote Pytest cases and project notes in Markdown.",
+            "Automation: used modern C++20 for a local parser exercise.",
+            "Technical Skills",
+            "Python, C++20, SQL, Git, SQLite, HTML, CSS, Excel, Pandas, Bash, Linux, JSON, REST APIs, Pytest, Markdown.",
+        ])
+        master, _ = add_document(store, "R8 master.txt", master_text.encode(), SourceType.RESUME)
+        team, _ = add_document(store, "R8 team.txt",
+                               b"The class team tried Docker. The candidate's personal Docker use is unconfirmed.",
+                               SourceType.DOCUMENT)
+        profile = Profile(name="Alex Sample", contact="alex@example.test", original=master_text,
+                          sources=(master.source_id, team.source_id))
+        store.save_profile(profile)
+        metrics["stage"] = "extraction"
+        run = await start_run(store, profile, job, settings)
+        labels = [row.label for row in run.requirements]
+        metrics["criteria"] = len(labels)
+        passed(len(run.requirements) >= 24, "extraction_gate",
+               f"R8 posting extracted {len(run.requirements)} criteria, fewer than the required 24.")
+        passed(all(job[start:end] == row.excerpt for row in run.requirements for start, end in row.source_ranges),
+               "extraction_gate", "R8 extraction did not preserve exact posting ranges.")
+        # Approve the 24/40 plan for six groups so every criterion can be assessed (R8.1).
+        run = run.model_copy(update={
+            "requirements": tuple(row.model_copy(update={"user_reviewed": True}) for row in run.requirements),
+            "budgets": {**run.budgets, "approved_investigation_calls": 24, "approved_model_calls": 40},
+        })
+        store.save_run(run)
+        try:
+            metrics["stage"] = "investigation"
+            run = await investigate(store, run, provider)
+            store.save_run(run)
+            metrics["mcp"] = [{k: event[k] for k in ("action", "call_id", "query", "span_ids", "error") if k in event}
+                              for event in run.trace if "action" in event]
+            metrics["pending"] = list(run.pending_requirements)
+            scores = score_run(store, run)
+            metrics["scores"] = scores.counts
+            metrics["fit"] = scores.fit
+            matches = {row.label: match for row, match in zip(run.requirements, run.matches, strict=True)}
+            passed(not run.pending_requirements, next(
+                (e["stop"] for e in run.trace if e.get("stop") not in (None, "assessed")), "agent_gate"),
+                "R8 investigation left criteria pending; all 24 must be assessed.")
+            passed(run.status == "investigated", "status_gate",
+                   "R8 run did not reach investigated status with zero pending.")
+            # Supported evidence cited exactly; team-only Docker not credited; absent → Not found.
+            for label in (*R8_REQUIRED_SINGLE, "Pytest"):
+                passed(matches[label].status == Status.DIRECT and matches[label].span_ids,
+                       "scoring_gate", f"R8 did not support {label} with cited evidence.")
+            passed(matches["Docker"].status != Status.DIRECT, "scoring_gate",
+                   "R8 credited team-only Docker as Direct.")
+            for label in R8_ABSENT:
+                passed(matches[label].status == Status.NOT_FOUND, "scoring_gate",
+                       f"R8 did not mark absent {label} as Not found.")
+            observed = {key for action in metrics["mcp"] for key in action.get("span_ids", ()) if not action.get("error")}
+            invalid = sum(read_span(store, run.run_id, key, exact=True) is None
+                          for match in run.matches for key in match.span_ids)
+            passed(not invalid, "citation_gate", "R8 produced an unverifiable citation.")
+            metrics["observed_spans"] = len(observed)
+            if settings.is_official_openai:
+                metrics["stage"] = "generation"
+                run, draft = await generate(store, run, provider)
+                kept = tuple(c for c in draft.claims if c.verifier == "live" and c.verdict == Verdict.SUPPORTED)
+                passed(kept, "draft_gate", "R8 generation produced no independently verified line.")
+                entries = {(c.section, c.entry) for c in kept}
+                passed(len({section for section, _ in entries}) >= 2, "draft_gate",
+                       "R8 draft did not cover multiple sections of the master resume.")
+                metrics["draft_lines"] = len(kept)
+                metrics["draft_entries"] = len(entries)
+                metrics["stage"] = "inflated edit"
+                victim = next((c for c in kept if "python" in c.text.casefold()), kept[0])
+                edited = await revise(store, run, draft, victim.claim_id, INFLATED, provider)
+                edit = next(c for c in edited.claims if c.claim_id == victim.claim_id)
+                metrics["edit_verdict"] = f"{edit.verifier or 'local'}:{edit.verdict}"
+                passed(edit.verdict == Verdict.REJECTED, "edit_gate", "R8 inflated edit was not rejected.")
+                require_rejection(lambda: approve(store, profile, run, edited))
+                metrics["stage"] = "confirmation and export"
+                draft = draft.model_copy(update={"claims": kept})
+                for claim in kept:
+                    if claim.attestation_required:
+                        draft = attest(draft, claim.claim_id)
+                draft = approve(store, profile, run, draft)
+                store.save_run(run.model_copy(update={"status": "approved"}), draft=draft)
+                result = export(store, profile, run, draft, settings)
+                passed(result.docx and (result.pdf or not executable(settings)), "export_gate",
+                       "R8 export did not return a validated DOCX and the expected PDF.")
+                final = score_run(store, run, draft)
+                passed(final.coverage is None or final.fit is None or final.coverage <= final.fit,
+                       "coverage_gate", "R8 resume coverage exceeded candidate fit.")
+                metrics.update(approved_claims=len(kept), docx_bytes=len(result.docx),
+                               pdf_bytes=len(result.pdf or b""), fit=final.fit, coverage=final.coverage)
+        finally:
+            metrics["attempts"] = store.model_attempts(run.run_id)
+
+
+def scale_results(store, run, matches, supported):
+    metrics = {"expected_supported": len(supported), "expected_absent": len(SCALE_ABSENT),
+               "supported_with_exact_citations": 0, "absent_not_found": 0, "false_positive": 0, "invalid_citations": 0}
 
 
 def fingerprint(settings):
@@ -275,7 +431,10 @@ async def check(settings, *, attempts=12, stage="minimal", budget=None):
     try:
         await screen(settings)
         provider.require_ready()
-        await synthetic_run(settings, provider, result, stage=stage)
+        if stage == "r8":
+            await r8_run(settings, provider, result)
+        else:
+            await synthetic_run(settings, provider, result, stage=stage)
         result.update(code="ready", message="Synthetic evidence tools and independent verification passed.")
     except ProviderError as exc:
         result.update(code=exc.code, message=str(exc))
@@ -298,12 +457,34 @@ async def check(settings, *, attempts=12, stage="minimal", budget=None):
 
 async def cli(args, settings):
     if settings.is_official_openai:
-        budget = PaidBudget(args.max_usd)
+        ledger = None
+        ceiling = args.max_usd
+        if args.stage == "r8":
+            # R8.6: a persistent cumulative ledger enforces the US$0.25 campaign cap across every
+            # process and retry. The per-command allowance can never exceed the remaining campaign cap.
+            ledger = Ledger(settings.data_dir / "r8-ledger.sqlite3", "r8")
+            ceiling = R8_CEILING
+            already = ledger.reserved()
+            remaining = R8_CEILING - already
+            print(json.dumps({"stage": "ledger", "campaign": "r8", "reserved_micro_usd": already,
+                              "remaining_micro_usd": remaining,
+                              "reserved_usd": round(already / 1_000_000, 6),
+                              "remaining_usd": round(remaining / 1_000_000, 6)}), flush=True)
+            if args.max_usd > remaining:
+                print(json.dumps({"stage": "ledger", "code": "paid_budget",
+                                  "message": "Requested allowance exceeds the remaining cumulative R8 cap."}),
+                      flush=True)
+                return 1
+            if remaining <= 0:
+                return 1
+        budget = PaidBudget(args.max_usd, ledger=ledger, ceiling=ceiling)
         stages = ["minimal"]
         if args.stage in {"full", "scale"}:
             stages.extend(["full"] * args.repeat)
         if args.stage == "scale":
             stages.append("scale")
+        if args.stage == "r8":
+            stages = ["minimal", "r8"]
         for stage in stages:
             outcome = await check(settings, attempts=8 if stage == "minimal" else settings.model_calls,
                                   stage=stage, budget=budget)
@@ -346,7 +527,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", action="append", help="Configured official model ID or an exact free OpenRouter ID")
     stages = parser.add_mutually_exclusive_group()
-    stages.add_argument("--stage", choices=("minimal", "full", "scale"), default="minimal")
+    stages.add_argument("--stage", choices=("minimal", "full", "scale", "r8"), default="minimal")
     stages.add_argument("--full", dest="stage", action="store_const", const="full",
                         help="Run qualification followed by generation, edit and export")
     parser.add_argument("--repeat", type=int, choices=(1, 2), default=1)
@@ -365,8 +546,8 @@ def main():
             parser.error("Use the exact official model configured in .env.")
         if not args.allow_paid or args.max_usd is None:
             parser.error("Use --allow-paid with an explicitly approved --max-usd allowance.")
-    elif args.stage == "scale" or args.allow_paid or args.max_usd is not None:
-        parser.error("Scale and paid budget options require the official OpenAI endpoint.")
+    elif args.stage in {"scale", "r8"} or args.allow_paid or args.max_usd is not None:
+        parser.error("Scale, R8 and paid budget options require the official OpenAI endpoint.")
     raise SystemExit(asyncio.run(cli(args, settings)))
 
 

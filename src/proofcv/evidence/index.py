@@ -102,6 +102,18 @@ def read_span(store: Storage, run_id: str, span_id: str, *, exact: bool = False)
     return result
 
 
+def source_spans(store: Storage, run_id: str, source_types: tuple[SourceType, ...]) -> list[tuple[Source, Span]]:
+    # R8.2/R8.4: return every valid span of the candidate's own sources in document order so the
+    # full master resume structure (education, experience, projects, skills) reaches drafting,
+    # not only the first FTS hits. Immutable exact locators are preserved by valid().
+    types = tuple(item.value for item in source_types)
+    clause = " AND json_extract(s.record, '$.source_type') IN (" + ",".join("?" for _ in types) + ")" if types else ""
+    with store.connect(readonly=True) as db:
+        rows = db.execute(SELECT + " WHERE r.run_id=?" + clause + " ORDER BY s.rowid, e.rowid",
+                          (run_id, *types)).fetchall()
+    return [item for row in rows if (item := valid(row))]
+
+
 def search(store: Storage, run_id: str, query: str, top_k: int = 8,
            source_types: tuple[SourceType, ...] = ()) -> list[tuple[Source, Span]]:
     terms = list(dict.fromkeys(tokens(query[:200])))[:12]

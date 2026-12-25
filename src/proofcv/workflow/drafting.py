@@ -3,14 +3,16 @@ from typing import Literal
 
 from pydantic import Field
 
-from proofcv.evidence.index import read_span, search
+from proofcv.evidence.index import read_span, source_spans
 from proofcv.schemas import Claim, Draft, Proposition, Record, ResumeLine, Run, SourceType, Status, Verdict, new_id
 from proofcv.workflow.state import WorkflowError
 from proofcv.workflow.verify import review_event, verify_claim, verify_claims
 
 
 class Proposal(Record):
-    lines: tuple[ResumeLine, ...] = Field(max_length=12)
+    # R8.4: a complete multi-entry resume (several entries per section, <=3 bullets each) needs
+    # more than 12 lines. Cap generously; the per-entry limit and one-page export check bound length.
+    lines: tuple[ResumeLine, ...] = Field(max_length=40)
 
 
 class MetricWire(Record):
@@ -29,6 +31,8 @@ class PropositionWire(Record):
 
 class ResumeLineWire(Record):
     section: Literal["Education", "Experience", "Projects", "Technical Skills"]
+    entry: str = Field(description="The specific entry this bullet belongs to: degree+institution, "
+                                   "role+employer, or project name. Empty for a plain Technical Skills line.")
     text: str
     propositions: list[PropositionWire]
 
@@ -53,11 +57,12 @@ def draft_context(store, run):
             for key in match.span_ids:
                 if item := read_span(store, run.run_id, key):
                     selected[key] = item
-    near = search(store, run.run_id, "education degree experience employment university project skills",
-                  source_types=(SourceType.RESUME, SourceType.CONFIRMATION))
-    for item in near:
+    # R8.4: include the candidate's own resume/confirmation spans so education, experience,
+    # project and skills entries all reach the draft. No arbitrary 24-span truncation of the
+    # mandatory candidate structure; the master document size is the natural bound.
+    for item in source_spans(store, run.run_id, (SourceType.RESUME, SourceType.CONFIRMATION)):
         selected.setdefault(item[1].span_id, item)
-    return dict(list(selected.items())[:24])
+    return selected
 
 
 def demo_proposal(context, provider) -> Proposal:
@@ -92,11 +97,15 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
     data = {"requirements": {row.requirement_id: provider.clean(row.label) for row in run.requirements},
             "sources": clean}
     instructions = (
-        "Write a concise early-career resume with no more than three lines in each standard section. "
+        "Write a complete, concise early-career resume covering every section the candidate's sources "
+        "support: Education, Experience, Projects and Technical Skills. Represent each distinct entry "
+        "(each degree, each role or employer, each named project) and set the 'entry' field to that "
+        "entry's heading so bullets group under it. Give at most three bullets per entry, chosen for "
+        "relevance and verified strength; do not drop a whole entry or section to stay short. "
         "Each line needs a full atomic decomposition. Copy exact source keys into span_ids. "
         "Put candidate resume statements in span_ids. Leave ownership_ids empty unless citing a separate source "
         "with kind ownership. Do not infer personal contribution from a repo, include private URLs, "
-        "invent role or degree names, or generalize local metrics. Leave unsupported facts out. "
+        "invent role or degree names, dates or employers, or generalize local metrics. Leave unsupported facts out. "
         "Keep source qualifiers such as synthetic, local, class project and team. "
         "Prefer a short exact candidate statement when it already addresses a requirement. "
         "Use null for a proposition's metric when there is no measurement."
@@ -107,11 +116,14 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
     else:
         proposed = demo_proposal(context, provider)
     claims = []
-    per_section = {}
+    # R8.4: limit bullets per ENTRY (section + entry heading), not per section, so a resume with
+    # several roles/projects keeps all of them instead of losing entire entries to a per-section cap.
+    per_entry = {}
     for line in proposed.lines:
-        used = per_section.get(line.section, 0)
+        bucket = (line.section, line.entry.strip().casefold())
+        used = per_entry.get(bucket, 0)
         if used < 3 and line.text not in {item.text for item in claims}:
-            per_section[line.section] = used + 1
+            per_entry[bucket] = used + 1
             claims.append(Claim(**line.model_dump(), claim_id=new_id()))
     claims = list(await verify_claims(store, run, claims, provider))
 

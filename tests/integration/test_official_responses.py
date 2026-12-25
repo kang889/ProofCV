@@ -233,7 +233,7 @@ def test_native_forced_finalize_serializes_tool_choice_none(store, monkeypatch):
         {"item": 1, "verdict": "supported", "reason": "Exact text.", "supported_requirements": []},
     ]}),
     (Proposal, ProposalWire, {"lines": []}),
-    (ResumeLine, ResumeLineWire, {"section": "Projects", "text": "Built a Python exercise.",
+    (ResumeLine, ResumeLineWire, {"section": "Projects", "entry": "Inventory project", "text": "Built a Python exercise.",
                                  "propositions": [{"text": "Built a Python exercise.", "span_ids": ["span"],
                                                    "ownership_ids": [], "metric": None}]}),
     (EditDecomposition, EditDecompositionWire, {"propositions": [

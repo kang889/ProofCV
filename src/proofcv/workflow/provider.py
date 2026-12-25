@@ -47,10 +47,17 @@ STATUS_ERRORS = {
 
 @dataclass
 class PaidBudget:
-    """Synthetic test allowance in millionths of a US dollar at standard Terra rates."""
+    """Synthetic test allowance in millionths of a US dollar at standard Terra rates.
+
+    When a ``ledger`` is attached (R8.6), reservations also charge a persistent cumulative
+    counter so the hard ceiling holds across processes, retries and stages; ``limit`` is the
+    per-command allowance and ``ceiling`` the campaign-wide cap (both in micro-USD).
+    """
 
     limit: int
     reserved: int = 0
+    ledger: object | None = None
+    ceiling: int | None = None
 
     def claim(self, body: bytes, max_output_tokens: int) -> int:
         # Count UTF-8 bytes conservatively and leave room for server-side message framing.
@@ -58,8 +65,20 @@ class PaidBudget:
         amount = input_bound + 5 * max_output_tokens
         if input_bound > 272_000 or self.reserved + amount > self.limit:
             raise ProviderError("paid_budget", "The next request would exceed the approved synthetic test allowance.")
+        if self.ledger is not None:
+            # Atomically reserve against the persistent cumulative cap before the request is sent.
+            if self.ledger.charge(amount, self.ceiling if self.ceiling is not None else self.limit) is None:
+                raise ProviderError("paid_budget",
+                                    "The next request would exceed the cumulative synthetic test allowance.")
         self.reserved += amount
         return amount
+
+    def settle(self, delta: int):
+        # Reconcile a reservation to actual metered usage; never refund below the reserved floor
+        # optimistically. A negative delta (metered < reserved) releases the overestimate.
+        self.reserved += delta
+        if self.ledger is not None:
+            self.ledger.charge(delta, self.ceiling if self.ceiling is not None else self.limit)
 
 
 def redact(text: str, private_values: tuple[str, ...] = ()) -> str:
@@ -224,7 +243,7 @@ class Provider:
         if usage:
             self.metered_calls += 1
             if self.paid_budget and self.reservation:
-                self.paid_budget.reserved += usage["input_tokens"] + 5 * usage["output_tokens"] - self.reservation
+                self.paid_budget.settle(usage["input_tokens"] + 5 * usage["output_tokens"] - self.reservation)
         self.input_tokens += usage.get("input_tokens", 0)
         self.output_tokens += usage.get("output_tokens", 0)
         reasoning = (usage.get("output_token_details") or {}).get("reasoning")
