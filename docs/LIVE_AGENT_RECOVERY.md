@@ -1,6 +1,6 @@
 # R4 — ProofCV extraction and live-agent recovery
 
-**Status: owner approved on 25 December 2026; implementation and live acceptance pending.**
+**Status: R4.1 and R4.3 implemented and tested at 81cfb6a; live R4.2/R4.4 gates remain pending.** The owner approved [R5 — official provider migration](LIVE_PROVIDER_MIGRATION.md) after free-route testing failed. Follow R5 now for direct OpenAI Responses API and native strict assessment. R5 supersedes R4's free-only qualification and final-assessment transport, but R4 extraction/recovery/provenance/safety remain mandatory; no rebuild. R4's historical free-route design below is retained for the separate explicitly selected legacy free path.
 Baseline: [8115e8d](https://github.com/kang889/ProofCV/commit/8115e8d710323307d2eb48bd7037866f2e14ba2b).
 Read this after [BUILD](../BUILD.md), [R1–R3](INTAKE_AGENT_UPGRADE.md), [UX](UX.md), [evaluation](EVALUATION.md), [agent tools](AGENT_TOOLS.md) and [progress](../PROGRESS.md). R4 supersedes earlier extraction/provider/retry details when they conflict. Keep R1 intake, existing Python/Streamlit/LangGraph/MCP/SQLite/export architecture, scoring and source/claim verification policies. No new app, no UI rewrite, no fixed keyword-only live workflow.
 

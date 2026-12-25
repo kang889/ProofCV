@@ -29,7 +29,9 @@ Local records are stored under `.private/` by default, including previous runs a
 
 Local import, requirement extraction and review work without a key. Live OpenRouter investigation, drafting and verification require an exact free model ID in `PROOFCV_MODEL` and a current **Test live model** result under **Live model**. The check uses synthetic evidence, production tool schemas, local MCP and independent verification. OpenRouter requests require compatible parameters, zero prices and an exact free route. If a provider request fails, the saved posting, reviewed requirements and completed evidence remain available.
 
-To run the full live acceptance check from PowerShell with your configured OpenRouter key, replace the model argument with a currently advertised exact free ID. Use the live results in [PROGRESS.md](PROGRESS.md) to see which stages and routes have been verified.
+**Current known limitation:** the free routes did not pass the complete real-model assessment, verification and export gate. The owner approved [R5 direct OpenAI migration](docs/LIVE_PROVIDER_MIGRATION.md) (GPT-6.1 Terra, low reasoning, Responses API + native structured output) as the next priority, pending implementation. Simply changing the model name is not enough: the current CLI only accepts OpenRouter and the provider integration needs compatibility changes. Do not rerun random free-model experiments as the acceptance target. An official OpenAI API key and explicit paid-test authorization will be needed for R5; free/demo remain separate. See [actual progress](PROGRESS.md#r4-live-synthetic-results).
+
+The following is the existing **legacy free route** diagnostic command, not proof that the route works. Replace the model only with an advertised exact free ID if explicitly testing that branch.
 
 ```powershell
 uv run --locked python -m proofcv.live_check --model 'nvidia/nemotron-3.5-lightning:free' --full --repeat 2

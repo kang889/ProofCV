@@ -1,6 +1,6 @@
 # ProofCV evaluation protocol
 
-Status: acceptance targets are proposals, not achieved results. Baseline v0.1 test outputs are in [PROGRESS](../PROGRESS.md) and [evaluation results](../eval/results/run.json). R1–R3 intake/agent redesign is pending and requires new scoped checks. Reproducible criteria and fair comparison, not proof of real-world interview/ATS success.
+Status: acceptance targets are proposals, not achieved results. Baseline v0.1 test outputs are in [PROGRESS](../PROGRESS.md) and [evaluation results](../eval/results/run.json). R1–R3 and R4 extraction/recovery implemented; full live acceptance remains pending under R5. Reproducible criteria and fair comparison, not proof of real-world interview/ATS success.
 
 ## Sources
 - [ALCE, EMNLP 2023](https://aclanthology.org/2023.emnlp-main.398/) — citation correctness and completeness separate from fluency.
@@ -89,6 +89,10 @@ Add targeted regression tests (names may be adapted to actual tree): `tests/unit
 
 Targets (hypotheses): first intake <=60 s, repeat job input <=20 s for ordinary local file/text without model/network wait; 3–5 peer synthetic sessions if available, record completion time/help/failures; 100% preserved expected source bullets in fixture; existing >=.90 extraction F1, unchanged exact citation and approval gates; proposed <=12 investigation and <=24 total attempted LLM calls/job including failures (record quality/Unknown and budget stops rather than falsely claiming success). Budget may need tuning after measured comparison. No live paid calls without consent, no real candidate details sent during diagnostic tests. Record commands, actual timings/denominators, errors, skips, screenshots privately and limitations in PROGRESS. Docs-only changes require consistency/link review, not runtime tests.
 
-## 6. R4 recovery gates (mandatory, pending)
+## 6. R4 recovery gates (offline passed; live pending)
 
 The [R4 evidence and test matrix](LIVE_AGENT_RECOVERY.md#r44--implement-in-order-and-prove-it-works) supersede the earlier clean-bullet-only acceptance. Add format-equivalent 17-item regression tests asserting category, minimum, alternatives, exact raw source ranges and zero provider calls, not count alone. Simulate timeout/invalid outputs/no key and recover from the same saved posting; validate preflight and real live tool-result-follow-up, nonempty evidence-backed drafting, independent verification and unsupported claim rejection, approved export. The actual live run must use the qualified exact model and synthetic data, never mock as live. Record blocked/failed/untested separately. No historical benchmark rerun unless a changed contract requires it. See R4 for scoped commands and full completion gate.
+
+## 7. R5 direct-provider acceptance (approved, pending)
+
+The [R5 staged live gates](LIVE_PROVIDER_MIGRATION.md#4-r53--live-qualification-vertical-slice-before-full-application) supersede the free-only acceptance target. Test explicit Responses API configuration, strict output and real MCP observation plus native parsed assessment on one synthetic criterion first; independent verifier rejects inflated claim; two-criterion production workflow yields a nonempty verified approved export; only then scale to the 17-item synthetic application with measured attempts, tokens, time, cost and per-criterion accuracy. Test genuine failed/duplicate/missing/out-of-scope outputs and group-local tool observations, paid opt-in and same qualified settings. No stubs as live, no rerun of unrelated benchmarks. Do not use private candidate data. Report exact provider/model/effort/API path and actual results; keep R4 live gate pending if any mandatory live stage is unavailable.
