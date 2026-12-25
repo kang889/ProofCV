@@ -21,6 +21,7 @@ from proofcv.workflow.service import start_run
 class ScriptedEvidenceModel:
     def bind_tools(self, tools, **kwargs):
         assert kwargs["tool_choice"] == "required"
+        self.can_finish = any(tool["function"]["name"] == "finish_assessment" for tool in tools)
         return self
 
     async def ainvoke(self, messages):
@@ -55,16 +56,20 @@ class ScriptedEvidenceModel:
         elif docker and "containers" not in queries:
             name = "search_evidence"
             args = {"query": "containers", "requirement_ids": [row["id"] for row in docker]}
+        elif not self.can_finish:
+            first = group[0]
+            name = "search_evidence"
+            args = {"query": first["labels"][0], "requirement_ids": [first["id"]]}
         else:
             name = "finish_assessment"
-            args = {"criteria": {}}
+            args = {"criteria": []}
             for row in group:
                 key = row["id"]
                 status, span = supported.get(key, (Status.NOT_FOUND, None))
-                args["criteria"][key] = {"findings": {row["labels"][0]: {
+                args["criteria"].append({"item": row["item"], "findings": [{
                     "status": status.value, "span_ids": [span] if span else [],
                     "rationale": "Synthetic structured assessment.",
-                }}}
+                }]})
         return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"action-{len(messages)}"}])
 
 

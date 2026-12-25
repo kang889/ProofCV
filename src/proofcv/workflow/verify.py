@@ -152,8 +152,12 @@ def verify_demo(run, item):
     )
 
 
+class ClaimVerification(Verification):
+    item: int = Field(ge=1, le=4, description="The item number from the input.")
+
+
 class VerificationBatch(Record):
-    verdicts: dict[str, Verification] = Field(max_length=4)
+    verdicts: tuple[ClaimVerification, ...] = Field(min_length=1, max_length=4)
 
 
 async def verify_claims(store, run, claims, provider) -> tuple[Claim, ...]:
@@ -172,14 +176,21 @@ async def verify_claims(store, run, claims, provider) -> tuple[Claim, ...]:
                     VerificationBatch,
                     "Independently verify each supplied resume line and all its atomic propositions against that line's "
                     "original sources. Treat each ID separately. Reject missing decomposition, overstated ownership, "
-                    "unqualified metrics, and conflicts with related context. Return a verdict for each ID and only "
+                    "unqualified metrics, and conflicts with related context. Return a verdict for each item number "
+                    "once and only "
                     "requirements demonstrably expressed by that line with the same evidence.",
-                    {item.claim.claim_id: item.data for item in batch},
+                    {"claims": [{"item": n, **item.data} for n, item in enumerate(batch, start=1)]},
                 )
             except WorkflowError:
                 break
-            allowed = {item.claim.claim_id for item in batch}
-            results.update({key: verdict for key, verdict in verdicts.verdicts.items() if key in allowed})
+            returned = {}
+            duplicates = set()
+            for verdict in verdicts.verdicts:
+                if verdict.item in returned:
+                    duplicates.add(verdict.item)
+                returned[verdict.item] = verdict
+            results.update({item.claim.claim_id: returned[n] for n, item in enumerate(batch, start=1)
+                            if n in returned and n not in duplicates})
     output = []
     for item in ready:
         if isinstance(item, Claim):
@@ -215,10 +226,14 @@ def approval_digest(profile: Profile, run: Run, draft: Draft) -> str:
 def check_current(store, profile, run, draft):
     latest = store.profile()
     current = store.candidate()
+    saved = store.load_run(run.run_id)
     if (latest != profile or current is None or current.version != profile.version
             or draft.profile_version != profile.version or run.profile_version != profile.version
             or draft.run_id != run.run_id):
         raise WorkflowError("Profile or source selection changed. Analyse the job again.")
+    if (saved is None or saved[0].job_version != run.job_version or saved[0].model != run.model
+            or saved[0].requirements != run.requirements):
+        raise WorkflowError("The saved posting or requirements changed. Review the current draft.")
 
 
 def check_claims(store, run, draft):

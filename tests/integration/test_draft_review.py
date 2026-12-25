@@ -51,6 +51,7 @@ def test_live_verifier_batches_original_sources_and_blocks_missing_results(store
     profile, run, _ = sample
     model = Provider(Settings(provider="openai", model="synthetic-verifier", openai_key="offline-fixture"))
     run = run.model_copy(update={"model": model.identity})
+    store.save_run(run)
     spans = [span for _, span in search(store, run.run_id, "Python workloads")]
     claims = tuple(Claim(claim_id=str(i), section="Projects", text=span.excerpt,
                          propositions=(Proposition(text=span.excerpt, span_ids=(span.span_id,)),))
@@ -63,11 +64,11 @@ def test_live_verifier_batches_original_sources_and_blocks_missing_results(store
 
         async def ainvoke(self, conversation):
             import json
-            data = json.loads(conversation[1].content)
-            assert set(data) == {"0", "1"}
-            assert all(row["sources"] and "writer_reason" not in row for row in data.values())
+            data = json.loads(conversation[1].content)["claims"]
+            assert [row["item"] for row in data] == [1, 2]
+            assert all(row["sources"] and "writer_reason" not in row for row in data)
             return {"raw": AIMessage(content=""), "parsed": VerificationBatch.model_validate({
-                "verdicts": {"0": {"verdict": "supported", "reason": "Exact fixture statement."}}
+                "verdicts": [{"item": 1, "verdict": "supported", "reason": "Exact fixture statement."}]
             })}
 
     model.client = Client()

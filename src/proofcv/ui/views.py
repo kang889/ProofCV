@@ -1,16 +1,20 @@
 import asyncio
+from dataclasses import replace
 
 import streamlit as st
 
 from proofcv.evidence.index import authorized_sources, read_span
 from proofcv.export.audit import export
 from proofcv.export.docx import sections
-from proofcv.schemas import Category, Criterion, Profile, SourceType, Status, Verdict
+from proofcv.schemas import Category, Criterion, Profile, SourceType, Status, Verdict, digest
+from proofcv.ui.provider import application_provider, model_status, qualification
 from proofcv.workflow.drafting import attest, generate, revise
 from proofcv.workflow.graph import investigate
 from proofcv.workflow.requirements import normalize
 from proofcv.workflow.scoring import score_run, weight
-from proofcv.workflow.service import provider_for
+from proofcv.workflow.service import (
+    pending_report, reextract, retry_extraction, save_requirements, saved_requirements, start_run, with_extraction,
+)
 from proofcv.workflow.state import WorkflowError
 from proofcv.workflow.verify import approve, validate_export
 
@@ -40,68 +44,167 @@ def evidence_box(store, run, ids):
             st.link_button("Open pinned source", str(span.link))
 
 
+def source_range(posting, excerpt, original):
+    if original and excerpt == original.excerpt and original.source_ranges:
+        return original.source_ranges[0]
+    start = posting.find(excerpt)
+    if not excerpt.strip() or start == -1 or posting.find(excerpt, start + 1) != -1:
+        raise WorkflowError("Use an exact, unique posting excerpt or add the criterion from a saved segment.")
+    return start, start + len(excerpt)
+
+
+def recovery_actions(store, settings, profile, run, posting, pending, blocked):
+    if pending:
+        st.caption(f"{len(pending)} posting segments need review.")
+    if pending or not run.requirements:
+        with st.expander("Review unclassified text" if pending else "Add a criterion", expanded=not run.requirements):
+            selected = st.selectbox("Posting segment", pending, format_func=lambda item: item.text[:112]) if pending else None
+            if selected:
+                st.text(selected.raw, width="stretch")
+            with st.form(f"add-criterion-{run.run_id}-{selected.start if selected else 'manual'}"):
+                label = st.text_input("Criterion", max_chars=180, value=selected.text[:180] if selected else "")
+                category = st.selectbox("Category", list(Category), format_func=str)
+                excerpt = selected.raw if selected else st.text_area("Exact posting excerpt")
+                add = st.form_submit_button("Add criterion", disabled=blocked)
+                ignore = st.form_submit_button("Ignore segment", disabled=blocked) if selected else False
+            if add or ignore:
+                try:
+                    (saved, _, _), _ = saved_requirements(store, run.run_id)
+                    if saved != run or run.status != "extracted":
+                        raise WorkflowError("Reopen the latest analysis before changing its criteria.")
+                    span = (selected.start, selected.end) if selected else source_range(posting, excerpt, None)
+                    if add:
+                        item = normalize(posting, (Criterion(label=label.strip(), excerpt=excerpt,
+                                                             category=category),), offsets=[span])[0]
+                        run = run.model_copy(update={"requirements": (*run.requirements, item)})
+                    else:
+                        run.extraction["ignored"] = [*run.extraction.get("ignored", []), span]
+                    run.extraction["acknowledged"] = False
+                    store.save_run(with_extraction(run, pending_report(run, posting)))
+                    st.rerun()
+                except (ValueError, WorkflowError) as exc:
+                    st.error(str(exc) if isinstance(exc, WorkflowError) else "Enter a criterion and exact posting excerpt.")
+    if not run.requirements and st.button("Re-extract from saved posting", disabled=blocked):
+        try:
+            recovered = reextract(store, run.run_id)
+            st.session_state["reextracted"] = (run.run_id, len(recovered.requirements))
+            st.rerun()
+        except WorkflowError as exc:
+            st.error(str(exc))
+    if run.status == "extracted" and not run.requirements:
+        with st.expander("Edit saved posting"):
+            revised = st.text_area("Job description", posting, max_chars=20_000)
+            if st.button("Analyse edited posting", disabled=not revised.strip() or revised == posting):
+                try:
+                    source = next((source for source in authorized_sources(store, run.run_id)
+                                   if source.source_type == SourceType.JOB), None)
+                    result = asyncio.run(start_run(store, profile, revised, settings,
+                                                   url=source.locator if source else ""))
+                    intake = store.intake()
+                    if intake:
+                        store.save_intake(intake.model_copy(update={"run_id": result.run_id}))
+                    st.rerun()
+                except WorkflowError as exc:
+                    st.error(str(exc))
+
+
 def requirements_form(store, settings, profile, run, posting):
-    rows = [{"Criterion": row.label, "Category": row.category.value, "Group": row.operator,
-             "Alternatives": " | ".join(row.alternatives), "Priority": row.priority,
-             "Minimum": row.minimum, "Score responsibility": row.score_responsibility, "Posting excerpt": row.excerpt}
-            for row in run.requirements]
-    if not rows:
-        rows = [{"Criterion": "", "Category": Category.REQUIRED.value, "Group": "single", "Alternatives": "",
-                 "Priority": "standard", "Minimum": "", "Score responsibility": False, "Posting excerpt": ""}]
-    with st.form(f"requirements-{run.run_id}"):
+    provider = application_provider(settings, profile)
+    provider_problem = ""
+    try:
+        provider.require_ready()
+    except WorkflowError as exc:
+        provider_problem = str(exc)
+    if run.model != provider.identity:
+        provider_problem = "This analysis uses a different model. Its results are saved under that model."
+
+    pending = pending_report(run, posting).pending
+    edited, changed = [], False
+    if run.requirements:
+        rows = [{"Criterion": row.label, "Category": row.category.value, "Priority": row.priority,
+                 "Group": row.operator, "Alternatives": " | ".join(row.alternatives), "Minimum": row.minimum,
+                 "Score responsibility": row.score_responsibility, "Posting excerpt": row.excerpt,
+                 "Source": row.requirement_id} for row in run.requirements]
+        revision = digest(str(rows))[:12]
+        details = st.toggle("Show scoring details and posting excerpts", key=f"details-{run.run_id}")
+        columns = ["Criterion", "Category", "Priority"]
+        if details:
+            columns += ["Group", "Alternatives", "Minimum", "Score responsibility", "Posting excerpt"]
         edited = st.data_editor(
-            rows, width="stretch", hide_index=True, num_rows="dynamic",
+            rows, key=f"criteria-{run.run_id}-{revision}", width="stretch", hide_index=True, num_rows="delete",
+            height=min(320, 38 * (len(rows) + 1) + 4),
+            column_order=columns, disabled=["Source"],
             column_config={
-                "Criterion": st.column_config.TextColumn(required=True),
+                "Criterion": st.column_config.TextColumn(width="medium", required=True),
                 "Category": st.column_config.SelectboxColumn(options=[item.value for item in Category], required=True),
                 "Group": st.column_config.SelectboxColumn(options=["single", "AND", "OR"], required=True),
                 "Priority": st.column_config.SelectboxColumn(options=["standard", "high", "ambiguous"]),
                 "Score responsibility": st.column_config.CheckboxColumn(),
                 "Posting excerpt": st.column_config.TextColumn(required=True),
+                "Source": None,
             },
         )
-        confirmed = st.form_submit_button(
-            "Confirm and investigate" if run.status == "extracted" else "Confirm changes and investigate", type="primary",
-            disabled=bool(settings.provider_error),
-        )
-        reviewed_only = st.form_submit_button("Save reviewed requirements") if settings.provider_error else False
-    if confirmed or reviewed_only:
+        changed = list(edited) != rows
+    needs_ack = bool(pending or run.extraction.get("excluded") or run.extraction.get("ignored"))
+    acknowledged = st.checkbox(
+        "I reviewed the unclassified, ignored and excluded text",
+        value=run.extraction.get("acknowledged", False), key=f"ack-{run.run_id}-{len(pending)}",
+    ) if needs_ack else True
+    if run.status != "extracted":
+        st.caption("Saving changed criteria clears the evidence results and resume draft for this application.")
+    if st.button("Save reviewed requirements", disabled=not edited):
         try:
-            if not edited or len(edited) > 24:
-                raise WorkflowError("Review between 1 and 24 requirements.")
+            old = {row.requirement_id: row for row in run.requirements}
             criteria = tuple(Criterion(
-                label=value(row.get("Criterion")), excerpt=value(row.get("Posting excerpt")),
+                label=value(row.get("Criterion")), excerpt=str(row.get("Posting excerpt") or ""),
                 category=row.get("Category"), operator=row.get("Group") or "single",
                 alternatives=tuple(value(item) for item in value(row.get("Alternatives")).split("|") if value(item)),
                 priority=row.get("Priority") or "standard", minimum=value(row.get("Minimum")),
             ) for row in edited)
-            scored = {value(row.get("Criterion")).casefold() for row in edited if row.get("Score responsibility")}
-            ranges = {row.excerpt: row.source_ranges for row in run.requirements}
-            reviewed = tuple(row.model_copy(update={
-                "user_reviewed": True, "score_responsibility": row.label.casefold() in scored,
-                "source_ranges": ranges.get(row.excerpt, row.source_ranges),
-            }) for row in normalize(posting, criteria))
-            provider = provider_for(settings, profile)
-            if run.model.startswith("openai/") and settings.provider == "demo":
-                raise WorkflowError("Reopen this application with a live provider to investigate it.")
-            run = run.model_copy(update={"requirements": reviewed, "status": "extracted", "matches": (),
-                                         "pending_requirements": (), "model": provider.identity})
-            store.save_run(run)
-            if reviewed_only:
-                st.rerun()
-            progress = st.progress(0, text="Investigating selected sources…")
-            result = asyncio.run(investigate(
-                store, run, provider, lambda done, total: progress.progress(
-                    done / total, text=f"Investigated {done} of {total} requirements"),
-            ))
-            store.save_run(result)
+            offsets = tuple(source_range(posting, row.excerpt, old.get(record.get("Source")))
+                            for row, record in zip(criteria, edited, strict=True))
+            save_requirements(store, run, criteria, offsets,
+                              (bool(row.get("Score responsibility")) for row in edited), acknowledged)
             st.rerun()
         except WorkflowError as exc:
             st.error(str(exc))
         except ValueError:
             st.error("Check the categories, alternate groups and exact posting excerpts.")
+    if run.status != "extracted":
+        return
+    recovery_actions(store, settings, profile, run, posting, pending, changed)
+    if pending and settings.provider == "openai":
+        if st.button("Retry AI interpretation", disabled=bool(provider_problem or changed)):
+            try:
+                with st.spinner("Interpreting unresolved segments from the saved posting..."):
+                    asyncio.run(retry_extraction(store, run.run_id, settings, qualification()))
+                st.rerun()
+            except WorkflowError as exc:
+                st.error(str(exc))
+    if provider_problem:
+        st.caption(provider_problem)
+    if changed:
+        st.caption("Save your changes before investigating.")
+    reviewed = (bool(run.requirements) and len(run.requirements) <= 24 and
+                all(row.user_reviewed for row in run.requirements) and
+                (not needs_ack or acknowledged and run.extraction.get("acknowledged")))
+    label = "Confirm and investigate" if settings.provider == "openai" else "Confirm and investigate in demo mode"
+    if st.button(label, type="primary", disabled=bool(provider_problem or not reviewed or changed)):
+        try:
+            (saved, _, _), _ = saved_requirements(store, run.run_id)
+            if run != saved:
+                raise WorkflowError("Reopen the latest analysis before investigating.")
+            progress = st.progress(0, text="Starting evidence investigation...")
+            result = asyncio.run(investigate(
+                store, run, provider, lambda done, total: progress.progress(
+                    done / total, text=f"Investigated {done} of {total} criteria"),
+            ))
+            store.save_run(result)
+            st.rerun()
+        except WorkflowError as exc:
+            st.error(str(exc))
         except Exception:
-            st.error("Local evidence investigation failed. Check the configured provider and retry.")
+            st.error("Investigation was interrupted. Reopen the saved analysis to retry any unfinished criteria.")
 
 
 def print_fit(scores):
@@ -128,32 +231,49 @@ def analyse_view(store, settings, profile, current):
             go("Inputs")
         return
     run, posting, draft = current
-    with st.expander("Review the job posting"):
-        st.text(posting)
-        source = next((source for source in authorized_sources(store, run.run_id)
-                       if source.source_type == SourceType.JOB), None)
+    model_status(settings, "requirements")
+    source = next((source for source in authorized_sources(store, run.run_id)
+                   if source.source_type == SourceType.JOB), None)
+    with st.expander("Review the job posting", expanded=not run.requirements):
+        st.text(posting, width="stretch")
         if source and source.locator:
             st.link_button("Open original posting", source.locator)
-    st.subheader("Requirements to confirm" if run.status == "extracted" else "Requirements")
-    if run.extraction:
-        methods = {"local": "Local extraction", "enriched": "Local extraction with AI interpretation",
-                   "manual": "Manual review"}
-        st.caption(methods.get(run.extraction.get("method"), "Requirement review"))
-        if notice := run.extraction.get("notice"):
-            st.warning(notice)
-        if run.extraction.get("unresolved"):
-            st.info("Review the posting and add any missing criteria using exact excerpts.")
+    if (source and settings.provider == "openai" and run.model != application_provider(settings, profile).identity
+            and st.button("Start a new analysis with the current model")):
+        try:
+            saved_requirements(store, run.run_id)
+            result = asyncio.run(start_run(store, profile, posting, settings, job_source_id=source.source_id))
+            intake = store.intake()
+            if intake:
+                store.save_intake(intake.model_copy(update={"run_id": result.run_id}))
+            st.rerun()
+        except WorkflowError as exc:
+            st.error(str(exc))
+    st.subheader("Requirements to review" if run.status == "extracted" else "Requirements")
+    categories = [(Category.RESPONSIBILITY, "duties"), (Category.REQUIRED, "required"),
+                  (Category.PREFERRED, "preferred"), (Category.LEARNING, "learning"), (Category.ELIGIBILITY, "eligibility")]
+    counts = [f"{n} {label}" for category, label in categories
+              if (n := sum(row.category == category for row in run.requirements))]
+    if counts:
+        total = len(run.requirements)
+        noun = "criterion" if total == 1 else "criteria"
+        st.caption(" · ".join([f"{total} {noun} found from the saved posting", *counts]))
+    if excluded := run.extraction.get("excluded", 0):
+        st.caption(f"{excluded} text segments excluded from unrelated sections.")
+    if ignored := len(run.extraction.get("ignored", ())):
+        st.caption(f"{ignored} text segments marked as ignored.")
+    if notice := run.extraction.get("notice"):
+        st.warning(notice + (" Your posting and local criteria are saved." if run.extraction.get("error") else ""))
     if not run.requirements:
-        if settings.provider == "demo":
-            st.warning("Use bullets under Requirements or Responsibilities, or lines like ‘Required: Python’ in demo mode.")
-        else:
-            st.warning("No requirements extracted. Paste the posting’s qualifications or responsibilities and try again.")
+        st.info("Your posting is saved. Add a criterion from its text or re-extract the saved posting.")
+        if st.session_state.get("reextracted") == (run.run_id, 0):
+            st.caption("Re-extraction found no classified criteria. Review the saved text below.")
     if run.status in {"investigated", "review", "approved", "exported"}:
         with st.expander("Edit requirements"):
             requirements_form(store, settings, profile, run, posting)
     else:
         requirements_form(store, settings, profile, run, posting)
-    if not run.matches:
+    if not run.matches and not run.pending_requirements:
         return
     st.subheader("Evidence and gaps")
     print_fit(score_run(store, run, draft))
@@ -188,43 +308,49 @@ def analyse_view(store, settings, profile, current):
     with st.expander("Investigation trace"):
         labels = {row.requirement_id: row.label for row in run.requirements}
         for event in run.trace:
-            detail = event.get("action") or event.get("stop") or "local shortlist"
+            detail = event.get("action") or event.get("stop") or event.get("correction") or "local shortlist"
             scope = ", ".join(labels[key] for key in event.get("requirement_ids", [event["requirement_id"]])
                               if key in labels)
             st.text(f"{scope} · {detail.replace('_', ' ')}")
             if query := event.get("query"):
                 st.text(query)
     if run.pending_requirements:
-        st.info(f"{len(run.pending_requirements)} criteria remain unassessed.")
+        st.info(f"{len(run.pending_requirements)} criteria are unassessed. Completed evidence is saved.")
+        provider = application_provider(settings, profile)
+        ready = provider.identity == run.model
+        try:
+            provider.require_ready()
+        except WorkflowError as exc:
+            ready = False
+            st.caption(str(exc))
         if run.investigation_resumes < 1 and not draft:
             used = store.model_attempts(run.run_id)
             exhausted = (used.get("investigation", 0) >= settings.investigation_calls
                          or sum(used.values()) >= settings.model_calls)
-            increase = st.checkbox("Allow up to four additional model calls for this retry") if exhausted else False
             if st.button("Retry incomplete investigation",
-                         disabled=bool(settings.provider_error or exhausted and not increase)):
+                         disabled=bool(not ready or exhausted)):
                 try:
-                    if increase:
-                        run = run.model_copy(update={"budgets": {
-                            **run.budgets,
-                            "approved_model_calls": min(48, settings.model_calls + 4),
-                            "approved_investigation_calls": min(24, settings.investigation_calls + 4),
-                        }})
                     with st.spinner("Retrying incomplete criteria…"):
-                        resumed = asyncio.run(investigate(store, run, provider_for(settings, profile), resume=True))
+                        resumed = asyncio.run(investigate(store, run, provider, resume=True))
                         store.save_run(resumed)
                     st.rerun()
                 except WorkflowError as exc:
                     st.error(str(exc))
+            if exhausted:
+                st.caption("This analysis reached its call limit. Its completed evidence remains available.")
+        if not any(match.status in {Status.DIRECT, Status.TRANSFERABLE} for match in run.matches):
+            return
     if draft:
         if st.button("Open draft", type="primary"):
             go("Review & export")
     elif st.button("Generate resume", type="primary", disabled=bool(settings.provider_error)):
         try:
             with st.spinner("Drafting and independently checking each line…"):
-                reviewed, draft = asyncio.run(generate(store, run, provider_for(settings, profile)))
+                reviewed, draft = asyncio.run(generate(store, run, application_provider(settings, profile)))
                 store.save_run(reviewed, draft=draft)
             go("Review & export")
+        except WorkflowError as exc:
+            st.error(str(exc))
         except Exception:
             st.error("Could not draft a resume from this run. Check the configured provider and try again.")
 
@@ -300,7 +426,7 @@ def review_view(store, settings, candidate, current):
                         try:
                             changed = asyncio.run(revise(store, run, draft, claim.claim_id,
                                                          text.strip() if edit else None,
-                                                         provider_for(settings, candidate)))
+                                                         application_provider(settings, candidate)))
                             save_draft(store, run, changed)
                         except (WorkflowError, ValueError) as exc:
                             st.error(str(exc))

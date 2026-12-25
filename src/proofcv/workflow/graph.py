@@ -1,8 +1,9 @@
 import asyncio
+import re
 from contextlib import AsyncExitStack
 from time import monotonic
 
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 
@@ -51,9 +52,14 @@ STOP_REASONS = {
     "transport_unavailable": "The local evidence service was unavailable.",
     "wall_time_limit": "The investigation reached its time limit.",
     "invalid_assessment": "The model did not return an assessment for this criterion.",
+    "invalid_model_action": "The model returned an invalid evidence action.",
+    "routing_mismatch": "OpenRouter returned a different model. Test the configured model again.",
+    "access": "The model provider denied access to this request.",
+    "interrupted": "This criterion was saved before its investigation finished.",
 }
 RECOVERABLE = {"timeout", "connection", "rate_limit", "transport_unavailable", "wall_time_limit",
-               "invalid_assessment", "invalid_model_action", "invalid_output", "model_unavailable", "model_budget"}
+               "invalid_assessment", "invalid_model_action", "invalid_output", "model_unavailable", "model_budget",
+               "routing_mismatch", "access", "authentication", "unqualified"}
 
 
 def investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress, started):
@@ -72,7 +78,19 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
                  for key, spans in seen.items() if spans]
         return {"messages": model_messages(group, hits, provider, incomplete), "seen": seen,
                 "queries": {key: [] for key in seen}, "attempts": 0, "findings": {}, "reply": None,
-                "stop_reason": "", "trace": [*state["trace"], *trace]}
+                "corrected": False, "stop_reason": "", "trace": [*state["trace"], *trace]}
+
+    def correct(state, reason):
+        if demo or state["corrected"]:
+            return {"stop_reason": reason}
+        keys = [row.requirement_id for row in current(state)]
+        return {"corrected": True, "reply": None, "stop_reason": "",
+                "messages": [*state["messages"], HumanMessage(content=(
+                    f"The previous action was invalid ({reason}). Return exactly one tool call with a valid ID. "
+                    f"For evidence tools, use the criterion IDs {keys}. For finish_assessment use the criterion item "
+                    "numbers and provide findings in input label order, citing only observed evidence IDs."
+                ))],
+                "trace": [*state["trace"], {"requirement_id": keys[0], "requirement_ids": keys, "correction": reason}]}
 
     def finish(state, args):
         group = current(state)
@@ -83,7 +101,15 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
                 assessment = BatchAssessment.model_validate(args)
             except ValueError:
                 return {"stop_reason": "invalid_assessment"}
-            raw = {key: result.model_dump() for key, result in assessment.criteria.items()}
+            numbered = {result.item: result for result in assessment.criteria}
+            if len(assessment.criteria) != len(group) or set(numbered) != set(range(1, len(group) + 1)):
+                return {"stop_reason": "invalid_assessment"}
+            raw = {}
+            for number, row in enumerate(group, start=1):
+                values = numbered[number].findings
+                if len(values) != len(alternatives(row)):
+                    return {"stop_reason": "invalid_assessment"}
+                raw[row.requirement_id] = {"findings": dict(zip(alternatives(row), values, strict=True))}
         findings = {}
         for row in group:
             key = row.requirement_id
@@ -106,23 +132,32 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
         if demo:
             reply = demo_turn(state, group[0], incomplete)
         else:
+            observed_tool = any(event.get("action") and not event.get("error") for event in state["trace"])
+            tools = [targeted_schema(tool, group) for tool in schemas]
+            if observed_tool:
+                tools.append(finish_schema())
             try:
                 async with asyncio.timeout_at(deadline):
-                    reply = await provider.turn(
-                        [*(targeted_schema(tool, group) for tool in schemas), finish_schema()], state["messages"],
-                    )
+                    reply = await provider.turn(tools, state["messages"])
             except ProviderError as exc:
+                if exc.code == "invalid_output":
+                    return correct(state, exc.code)
                 return {"stop_reason": exc.code, "halt": exc.code}
             except TimeoutError:
                 return {"stop_reason": "wall_time_limit", "halt": "wall_time_limit"}
         calls = reply.tool_calls
-        if len(calls) != 1 or not calls[0].get("id"):
-            return {"stop_reason": "invalid_model_action"}
+        if (len(calls) != 1 or not isinstance(calls[0].get("id"), str)
+                or not re.fullmatch(r"[\w.:-]{1,200}", calls[0]["id"])
+                or not isinstance(calls[0].get("args"), dict)):
+            return correct(state, "invalid_model_action")
         action = calls[0]
         if action["name"] == "finish_assessment":
-            return finish(state, action["args"])
+            if not demo and not observed_tool:
+                return correct(state, "invalid_model_action")
+            result = finish(state, action["args"])
+            return correct(state, "invalid_assessment") if result["stop_reason"] == "invalid_assessment" else result
         if action["name"] not in allowed:
-            return {"stop_reason": "unauthorized_tool"}
+            return correct(state, "invalid_model_action")
         return {"reply": reply}
 
     async def use_tool(state):
@@ -134,13 +169,13 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
         if not isinstance(requested, list) or not requested or any(
             not isinstance(key, str) or key not in group_keys for key in requested
         ):
-            return {"stop_reason": "invalid_model_action"}
+            return correct(state, "invalid_model_action")
         targets = tuple(dict.fromkeys(requested))
         if not store.claim_tool_attempt(run.run_id, targets, settings.per_job, settings.per_requirement):
             return {"stop_reason": "tool_budget"}
         started_tool = monotonic()
         seen, queries = dict(state["seen"]), dict(state["queries"])
-        event = {"requirement_id": targets[0], "requirement_ids": targets, "action": name}
+        event = {"requirement_id": targets[0], "requirement_ids": targets, "action": name, "call_id": tool["id"]}
         try:
             async with asyncio.timeout_at(deadline):
                 rows = await mcp_client.call(session, name, args)
@@ -179,7 +214,9 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
             trace.append({"requirement_id": key, "requirement_ids": [key], "stop": reason,
                           "queries_tried": len(state["queries"][key])})
         remaining = [row.requirement_id for group in state["groups"][state["position"] + 1:] for row in group]
-        store.save_run(result_run(run, provider, matches, trace, [*pending, *remaining], started))
+        interrupted = [combine(row, {label: unknown(STOP_REASONS["interrupted"]) for label in alternatives(row)})
+                       for row in run.requirements if row.requirement_id in remaining]
+        store.save_run(result_run(run, provider, [*matches, *interrupted], trace, [*pending, *remaining], started))
         if on_progress:
             on_progress(len(matches), len(run.requirements))
         return {"position": state["position"] + 1, "matches": matches, "pending": pending, "trace": trace}
@@ -188,8 +225,8 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
             .add_node("prepare", prepare).add_node("decide", decide)
             .add_node("tool", use_tool).add_node("record", record)
             .add_edge(START, "prepare").add_edge("prepare", "decide")
-            .add_conditional_edges("decide", lambda state: "record" if state["stop_reason"] else "tool",
-                                   ["record", "tool"])
+            .add_conditional_edges("decide", lambda state: "record" if state["stop_reason"] else
+                                   "tool" if state["reply"] else "decide", ["record", "tool", "decide"])
             .add_conditional_edges("tool", lambda state: "record" if state["stop_reason"] else "decide",
                                    ["record", "decide"])
             .add_conditional_edges("record", lambda state: END if state["position"] == len(state["groups"])
@@ -226,19 +263,23 @@ async def investigate(store, run: Run, provider, on_progress=None, *, resume=Fal
         raise WorkflowError("Confirm the extracted requirements before investigating.")
     if run.model != provider.identity:
         raise WorkflowError("The provider changed. Extract requirements again.")
-    if provider.settings.provider_error or (provider.settings.provider == "openai" and provider.client is None):
-        raise WorkflowError(provider.settings.provider_error or "The live provider is unavailable.")
+    provider.require_ready()
     if resume and (not run.pending_requirements or run.investigation_resumes >= 1):
         raise WorkflowError("This run has no remaining retry for incomplete requirements.")
     started = monotonic()
     deadline = started + provider.settings.wall_seconds
+    if not resume and run.status != "extracted":
+        raise WorkflowError("Resume the incomplete investigation or save changed criteria before investigating again.")
     groups = run.requirements
     previous = []
     if resume:
         groups = tuple(row for row in groups if row.requirement_id in run.pending_requirements)
         previous = [item for item in run.matches if item.requirement_id not in run.pending_requirements]
         run = run.model_copy(update={"investigation_resumes": run.investigation_resumes + 1})
-        store.save_run(run)
+    interrupted = [combine(row, {label: unknown(STOP_REASONS["interrupted"]) for label in alternatives(row)})
+                   for row in groups]
+    store.save_run(result_run(run, provider, [*previous, *interrupted], list(run.trace),
+                              [row.requirement_id for row in groups], started))
     provider.attach_budget(store, run.run_id, "investigation")
     sources = authorized_sources(store, run.run_id)
     incomplete = any(s.notice or s.access_state != "ok" for s in sources
@@ -247,24 +288,24 @@ async def investigate(store, run: Run, provider, on_progress=None, *, resume=Fal
     try:
         session, schemas = await stack.enter_async_context(mcp_client.connect(store, run.run_id))
     except (OSError, TimeoutError, ExceptionGroup):
-        observed = store.load_run(run.run_id)
-        base = observed[0] if observed and observed[0].status == "investigated" else run
-        retained = {item.requirement_id: item for item in base.matches}
-        pending = list(base.pending_requirements)
-        for row in groups:
-            if row.requirement_id not in retained:
-                retained[row.requirement_id] = combine(row, {
-                    label: unknown(STOP_REASONS["transport_unavailable"]) for label in alternatives(row)
-                })
-                pending.append(row.requirement_id)
+        unavailable = [combine(row, {
+            label: unknown(STOP_REASONS["transport_unavailable"]) for label in alternatives(row)
+        }) for row in groups]
         await stack.aclose()
-        return result_run(run, provider, list(retained.values()), list(base.trace), pending, started)
-    async with stack:
-        graph = investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress, started)
-        size = 1 if provider.settings.provider == "demo" else group_size
-        with tracing_context(enabled=False):
-            result = await graph.ainvoke({
-                "groups": tuple(groups_for(groups, size)), "position": 0, "matches": previous,
-                "trace": list(run.trace), "pending": [], "halt": "",
-            }, config={"recursion_limit": 400})
+        result = result_run(run, provider, [*previous, *unavailable], list(run.trace),
+                            [row.requirement_id for row in groups], started)
+        store.save_run(result)
+        return result
+    provider.deadline = deadline
+    try:
+        async with stack:
+            graph = investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress, started)
+            size = 1 if provider.settings.provider == "demo" else group_size
+            with tracing_context(enabled=False):
+                result = await graph.ainvoke({
+                    "groups": tuple(groups_for(groups, size)), "position": 0, "matches": previous,
+                    "trace": list(run.trace), "pending": [], "halt": "",
+                }, config={"recursion_limit": 400})
+    finally:
+        provider.deadline = None
     return result_run(run, provider, result["matches"], result["trace"], result["pending"], started)

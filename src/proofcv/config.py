@@ -18,10 +18,18 @@ class Settings(BaseModel):
     per_requirement: int = Field(4, ge=1, le=4)
     per_job: int = Field(60, ge=1, le=60)
     wall_seconds: int = Field(120, ge=1, le=600)
+    request_seconds: int = Field(20, ge=20, le=60)
     max_output_tokens: int = Field(2400, ge=256, le=4000)
     investigation_calls: int = Field(12, ge=1, le=24)
     model_calls: int = Field(24, ge=1, le=48)
     configuration_error: str = ""
+
+    @property
+    def is_openrouter(self) -> bool:
+        try:
+            return urlsplit(self.openai_base_url).hostname == "openrouter.ai"
+        except ValueError:
+            return False
 
     @property
     def provider_error(self) -> str:
@@ -56,4 +64,5 @@ def load_settings() -> Settings:
         openai_base_url=env.get("PROOFCV_OPENAI_BASE_URL", ""),
         github_token=env.get("PROOFCV_GITHUB_TOKEN") or None,
         soffice=env.get("PROOFCV_SOFFICE", ""),
+        request_seconds=env.get("PROOFCV_REQUEST_SECONDS", "20"),
     )

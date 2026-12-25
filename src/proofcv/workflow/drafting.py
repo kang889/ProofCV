@@ -47,8 +47,11 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
         raise WorkflowError("Investigate this job using the current profile before drafting.")
     if run.model != provider.identity:
         raise WorkflowError("The provider changed. Analyse the job again.")
-    if provider.settings.provider == "openai" and provider.client is None:
-        raise WorkflowError(provider.settings.provider_error or "Live drafting requires a working provider.")
+    provider.require_ready()
+    if provider.settings.provider == "openai" and not any(
+        item.status in {Status.DIRECT, Status.TRANSFERABLE} for item in run.matches
+    ):
+        raise WorkflowError("Find at least one supported requirement before generating a live resume draft.")
     started = monotonic()
     context = draft_context(store, run)
     clean = {key: {"text": provider.clean(span.excerpt[:1400]), "kind": span.evidence_kind,

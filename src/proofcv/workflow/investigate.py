@@ -14,8 +14,14 @@ class Assessment(Record):
     findings: dict[str, Finding] = Field(description="Map each exact alternative label to its finding.")
 
 
+class NumberedAssessment(Record):
+    item: int = Field(ge=1, le=4, description="The criterion item number from the input.")
+    findings: tuple[Finding, ...] = Field(min_length=1, max_length=8,
+                                         description="One finding per alternative in the input order.")
+
+
 class BatchAssessment(Record):
-    criteria: dict[str, Assessment] = Field(description="Map each confirmed requirement ID to its findings.")
+    criteria: tuple[NumberedAssessment, ...] = Field(min_length=1, max_length=4)
 
 
 def alternatives(requirement: Requirement) -> tuple[str, ...]:
@@ -48,16 +54,19 @@ def shortlist(store, run_id, group):
 def model_messages(group, hits, provider, incomplete):
     return messages(
         "Use a read-only tool or finish_assessment. Prefer exact implemented behavior and candidate "
-        "contribution over keyword mentions. Investigate unclear results using search variants, exact spans, "
-        "repo ownership or measurements. For each action name the relevant requirement IDs. Cite only spans "
-        "seen for that requirement. Finish with one result per ID and exact alternative label. "
+        "contribution over keyword mentions. Read exact spans before citing shortlist evidence for personal ownership. "
+        "Investigate unclear results using search variants, exact spans, "
+        "repo ownership or measurements. When a criterion has only team evidence, search for related candidate work "
+        "using alternative terms. For each action name the relevant requirement IDs. Cite only spans "
+        "seen for that requirement. Finish with an array containing each criterion item number once. "
+        "List the alternative findings in the same order as the input labels. "
         "Unknown if evidence is inaccessible, ambiguous or contradictory. Reserve not_found for "
         "completed searches. No eligibility inference from missing evidence.",
-        {"criteria": [{"id": row.requirement_id, "excerpt": provider.clean(row.excerpt),
+        {"criteria": [{"id": row.requirement_id, "item": index, "excerpt": provider.clean(row.excerpt),
                        "category": row.category, "operator": row.operator, "minimum": provider.clean(row.minimum),
                        "labels": [provider.clean(label) for label in alternatives(row)],
                        "local_hits": json.loads(clean_result(hits[row.requirement_id], provider))}
-                      for row in group], "incomplete_sources": incomplete},
+                      for index, row in enumerate(group, start=1)], "incomplete_sources": incomplete},
     )
 
 
@@ -142,7 +151,7 @@ def validate_assessment(store, run, state, requirement, args, incomplete):
 
 def finish_schema():
     return {"type": "function", "function": {
-        "name": "finish_assessment", "description": "Record a finding for every criterion ID and alternative.",
+        "name": "finish_assessment", "description": "Record findings for each numbered criterion and its alternatives.",
         "parameters": BatchAssessment.model_json_schema(),
     }}
 

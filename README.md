@@ -22,12 +22,20 @@ Install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/
 ## Workflow
 
 1. **Inputs.** Upload or paste a master resume. Paste job text or a public HTTPS link, or upload the posting as PDF, DOCX or TXT. Add optional portfolio, GitHub and document evidence as needed. Review imported web text before analysing. Use paste or upload for pages that block access or need JavaScript. Saved evidence is ready for the next job.
-2. **Requirements & evidence.** Review and edit the locally extracted requirements. A configured model can interpret unstructured sections. Live investigation uses LangGraph and real local MCP to choose and run evidence tools for groups of related requirements. Open a criterion to inspect the supporting excerpt and ownership.
+2. **Requirements & evidence.** Review and save the locally extracted requirements. Use the saved posting to classify or ignore ambiguous segments, or request AI interpretation when the model is ready. Live investigation uses LangGraph and local MCP to choose whether to search, read or inspect sources before assessing groups of related requirements. Open a criterion to inspect the supporting excerpt and ownership.
 3. **Review & export.** Confirm your resume identity and candidate statements. Recheck changes and resolve unsupported lines before approving the verified draft. Resume coverage uses the same requirement weights as candidate fit.
 
 Local records are stored under `.private/` by default, including previous runs and retained snapshots. Keep resume inputs, private evidence, credentials and downloaded artifacts outside public Git. ProofCV only prepares files for the candidate.
 
-Local import and structured requirement extraction are available without a key. Live investigation, drafting and verification require a compatible model. Use **Test live provider** under **Model provider** to check structured results and tool calling with synthetic data. Current known limitations: equivalent non-bullet pasted postings can yield zero requirements if AI enrichment fails; the live OpenRouter tool-to-verifier flow has not yet passed. [R4 recovery spec](docs/LIVE_AGENT_RECOVERY.md) is approved and pending; local/stub success is not proof of live model readiness. See the [upgrade contract](docs/INTAKE_AGENT_UPGRADE.md) and [verification results](PROGRESS.md).
+Local import, requirement extraction and review work without a key. Live OpenRouter investigation, drafting and verification require an exact free model ID in `PROOFCV_MODEL` and a current **Test live model** result under **Live model**. The check uses synthetic evidence, production tool schemas, local MCP and independent verification. OpenRouter requests require compatible parameters, zero prices and an exact free route. If a provider request fails, the saved posting, reviewed requirements and completed evidence remain available.
+
+To run the full live acceptance check from PowerShell with your configured OpenRouter key, replace the model argument with a currently advertised exact free ID. Use the live results in [PROGRESS.md](PROGRESS.md) to see which stages and routes have been verified.
+
+```powershell
+uv run --locked python -m proofcv.live_check --model 'nvidia/nemotron-3.5-lightning:free' --full --repeat 2
+```
+
+The default remote request limit is 20 seconds. For a slow route, `PROOFCV_REQUEST_SECONDS` accepts 20–60 in the local `.env`. The investigation still has a separate overall limit.
 
 ## Validate
 

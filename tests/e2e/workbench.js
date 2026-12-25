@@ -9,6 +9,8 @@ async page => {
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await stage("Inputs").click();
+  if (await page.getByText("Replace master resume", { exact: true }).isVisible())
+    await page.getByText("Replace master resume", { exact: true }).click();
   await page.getByText("Paste text", { exact: true }).click();
   const resume = page.getByRole("textbox", { name: "Master resume text" });
   await resume.fill("Browser Fixture\nBuilt a Python experiment runner.\nDegree coursework includes data structures.");
@@ -23,7 +25,8 @@ async page => {
   await page.getByText("Review the job posting", { exact: true }).click();
   if (await page.getByRole("link", { name: "Open original posting" }).getAttribute("href") !== postingUrl)
     throw new Error("Posting URL was not retained");
-  await button("Confirm and investigate").click();
+  await button("Save reviewed requirements").click();
+  await button("Confirm and investigate in demo mode").click();
   await visible("Candidate fit");
   await visible("66.7%");
   await visible("Built a Python experiment runner.");
@@ -49,6 +52,7 @@ async page => {
   await button("Download DOCX").click();
   if (!(await download).suggestedFilename().endsWith(".docx")) throw new Error("Wrong DOCX download");
   const pdf = button("Download PDF");
+  await pdf.or(page.getByText("PDF conversion unavailable", { exact: false })).first().waitFor({ timeout: 45000 });
   if (await pdf.isVisible()) {
     const download = page.waitForEvent("download");
     await pdf.click();

@@ -16,3 +16,5 @@ def test_weighted_coverage_and_eligibility():
     assert result.eligibility == {"Work authorization": "unknown"}
     assert score((rows[-1],), ()).fit is None
     assert score((*rows, rows[0]), matches).fit == 60.0
+    duty = rows[0].model_copy(update={"requirement_id": "duty", "category": Category.RESPONSIBILITY})
+    assert score((duty, *rows), matches).fit == 60.0

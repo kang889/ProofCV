@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from eval.compare_batches import LARGE, SMALL, compare
 from proofcv.schemas import Status
 
@@ -20,6 +22,41 @@ def test_shared_model_cap_preserves_partial_and_marks_budget_stops(tmp_path):
     metrics, run = asyncio.run(compare(tmp_path / "seventeen", LARGE, 1))
     assert len(run.matches) == 17 and metrics["model_attempts"] == 12 and metrics["unknown"]
     assert "model_budget" in metrics["stop_reasons"]
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_invalid_model_action_gets_one_budgeted_correction(monkeypatch, tmp_path, recover):
+    from langchain_core.messages import AIMessage
+    from eval import compare_batches as fixture
+
+    class MalformedFirst(fixture.ScriptedEvidenceModel):
+        def __init__(self):
+            self.first = True
+
+        async def ainvoke(self, messages):
+            if self.first or not recover:
+                self.first = False
+                return AIMessage(content="", tool_calls=[{
+                    "name": "search_evidence", "args": {"query": "Python", "requirement_ids": ["outside"]},
+                    "id": "invalid-scope",
+                }])
+            return await super().ainvoke(messages)
+
+    original = fixture.scripted_provider
+
+    def model(settings):
+        provider = original(settings)
+        provider.client = MalformedFirst()
+        return provider
+
+    monkeypatch.setattr(fixture, "scripted_provider", model)
+    metrics, run = asyncio.run(fixture.compare(tmp_path / "malformed", SMALL, 4))
+    assert sum("correction" in event for event in run.trace) == 1
+    if recover:
+        assert metrics["correct"] == 4 and metrics["model_attempts"] == 4
+    else:
+        assert metrics["unknown"] == 4 and metrics["model_attempts"] == 2
+        assert metrics["tool_attempts"] == 0 and len(run.pending_requirements) == 4
 
 
 def test_retry_keeps_completed_findings_and_budget(tmp_path):

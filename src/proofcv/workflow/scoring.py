@@ -30,17 +30,17 @@ def weight(requirement: Requirement) -> int:
 def score(requirements: tuple[Requirement, ...], matches: tuple[Match, ...],
           original_ids=frozenset(), covered_ids=frozenset()) -> Scores:
     by_id = {match.requirement_id: match for match in matches}
-    seen = set()
+    groups = {}
+    for row in requirements:
+        labels = row.alternatives if row.operator != "single" else (row.label,)
+        key = (row.category == Category.ELIGIBILITY, row.operator, tuple(sorted(label.strip().casefold() for label in labels)))
+        if key not in groups or weight(row) > weight(groups[key]):
+            groups[key] = row
     eligibility = {}
     counts = Counter()
     fit_points = original_points = coverage_points = 0.0
     denominator = 0
-    for row in requirements:
-        labels = row.alternatives if row.operator != "single" else (row.label,)
-        key = row.operator, tuple(sorted(label.strip().casefold() for label in labels))
-        if key in seen:
-            continue
-        seen.add(key)
+    for row in groups.values():
         match = by_id.get(row.requirement_id)
         if row.category == Category.ELIGIBILITY:
             eligibility[row.label] = match.eligibility if match else "unknown"

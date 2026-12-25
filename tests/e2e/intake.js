@@ -19,7 +19,7 @@ async page => {
   await page.getByRole("radiogroup", { name: "Job input" }).getByText("Upload file").click();
   await upload("Upload job posting", "synthetic-posting.txt", "Requirements\n- SQL.");
   await click("Analyse application");
-  await visible("Requirements to confirm");
+  await visible("Requirements to review");
   await page.reload();
   await visible("Open saved analysis");
   await visible("synthetic-master.txt");

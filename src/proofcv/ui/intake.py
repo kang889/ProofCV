@@ -8,8 +8,8 @@ from proofcv.ingest.intake import (
 from proofcv.ingest.web import safe_url
 from proofcv.schemas import IntakeDraft
 from proofcv.ui.views import go
-from proofcv.workflow.provider import preflight
-from proofcv.workflow.service import demo_run, provider_for, start_run
+from proofcv.ui.provider import model_status
+from proofcv.workflow.service import demo_run, start_run
 from proofcv.workflow.state import WorkflowError
 
 RESUME_TYPES = ["pdf", "docx", "txt"]
@@ -117,18 +117,7 @@ def source_list(store, settings, draft):
 
 def inputs_view(store, settings, draft):
     st.header("Inputs")
-    if settings.provider == "openai":
-        with st.expander("Model provider"):
-            st.text(settings.model or "Model not configured")
-            if st.button("Test live provider", disabled=bool(settings.provider_error)):
-                try:
-                    with st.spinner("Checking structured responses and tool calling with synthetic input…"):
-                        asyncio.run(preflight(provider_for(settings, draft.candidate())))
-                    st.success("The provider returned structured results and made a tool call.")
-                except WorkflowError as exc:
-                    st.warning(str(exc))
-                except Exception:
-                    st.warning("The provider check failed. Check the model and endpoint.")
+    model_status(settings, "inputs")
     if settings.provider == "demo" and not draft.master and not draft.evidence:
         if st.button("Load synthetic example"):
             result, _ = asyncio.run(demo_run(store, settings))

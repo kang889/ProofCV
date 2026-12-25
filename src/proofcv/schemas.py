@@ -76,7 +76,7 @@ class Category(StrEnum):
 
 
 class Criterion(Record):
-    excerpt: str = Field(min_length=1, max_length=1600)
+    excerpt: str = Field(min_length=1, max_length=20_000)
     label: str = Field(min_length=1, max_length=180)
     category: Category
     operator: Literal["single", "AND", "OR"] = "single"
