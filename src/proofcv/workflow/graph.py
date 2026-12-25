@@ -19,6 +19,10 @@ from proofcv.workflow.state import Investigation, WorkflowError
 
 FACTORS = {Status.DIRECT: 1, Status.TRANSFERABLE: 0.5, Status.UNKNOWN: 0, Status.NOT_FOUND: 0}
 
+# Max model turns spent exploring one group before a final assessment is forced (R7.2):
+# the first tool decision plus up to two adaptive follow-ups, keeping one slot for the final.
+EXPLORATION_QUOTA = 3
+
 
 def combine(requirement, findings):
     group = tuple(findings.values())
@@ -87,7 +91,8 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
                  for key, spans in seen.items() if spans]
         return {"messages": model_messages(group, hits, provider, incomplete), "seen": seen,
                 "queries": {key: [] for key in seen}, "attempts": 0, "findings": {}, "reply": None,
-                "corrected": False, "observed_tool": False, "stop_reason": "", "trace": [*state["trace"], *trace]}
+                "corrected": False, "observed_tool": False, "stop_reason": "", "force": "",
+                "trace": [*state["trace"], *trace]}
 
     def correct(state, reason):
         if demo or state["corrected"]:
@@ -186,7 +191,47 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
             return correct(state, "invalid_assessment") if result["stop_reason"] == "invalid_assessment" else result
         if action["name"] not in allowed:
             return correct(state, "invalid_model_action")
+        # R7.2: once exploration quota is spent but real evidence exists, finalize from it
+        # instead of requesting another tool and risking a budget stop that drops the work.
+        if not demo and state["observed_tool"] and state["attempts"] >= EXPLORATION_QUOTA:
+            return {"reply": None, "force": "exploration_quota"}
         return {"reply": reply}
+
+    async def finalize(state):
+        # Force a structured assessment from already-observed evidence, tools disabled (R7.2).
+        if demo:
+            reply = demo_turn(state, current(state)[0], incomplete)
+            return finish(state, reply.tool_calls[0]["args"])
+        group = current(state)
+        instruction = ("Return the final structured assessment for every numbered criterion and alternative now, "
+                       "using only the evidence already observed in this conversation. Do not request another tool. "
+                       "Cite only span IDs you have already seen; use Unknown where the observed evidence is "
+                       "insufficient.")
+        conversation = [*state["messages"], HumanMessage(content=instruction)]
+        if native:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    reply = await provider.turn([], conversation, assessment=AssessmentWire, finalize=True)
+            except ProviderError as exc:
+                return {"stop_reason": exc.code, "halt": exc.code if exc.code in RECOVERABLE else ""}
+            except TimeoutError:
+                return {"stop_reason": "wall_time_limit", "halt": "wall_time_limit"}
+            parsed = reply.additional_kwargs.get("parsed")
+            if parsed is None:
+                return {"stop_reason": "invalid_assessment"}
+            return finish(state, parsed)
+        # OpenRouter and other non-native routes finalize through the finish tool only.
+        try:
+            async with asyncio.timeout_at(deadline):
+                reply = await provider.turn([finish_schema()], conversation, finalize=True)
+        except ProviderError as exc:
+            return {"stop_reason": exc.code, "halt": exc.code if exc.code in RECOVERABLE else ""}
+        except TimeoutError:
+            return {"stop_reason": "wall_time_limit", "halt": "wall_time_limit"}
+        calls = reply.tool_calls
+        if len(calls) != 1 or calls[0].get("name") != "finish_assessment" or not isinstance(calls[0].get("args"), dict):
+            return {"stop_reason": "invalid_assessment"}
+        return finish(state, calls[0]["args"])
 
     async def use_tool(state):
         reply = state["reply"]
@@ -203,8 +248,22 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
         ):
             return correct(state, "invalid_model_action")
         targets = tuple(dict.fromkeys(requested))
+        # R7.3: a repeated identical search over the same targets wastes a paid call and risks a
+        # budget stop; redirect to a final assessment from the evidence already observed.
+        query = args.get("query") if name in {"search_evidence", "get_measurement_evidence"} else None
+        if (isinstance(query, str) and state["observed_tool"]
+                and all(provider.clean(query)[:200] in state["queries"].get(key, []) for key in targets)):
+            return {"reply": None, "force": "duplicate_search",
+                    "trace": [*state["trace"], {"requirement_id": targets[0], "requirement_ids": list(targets),
+                                                "reuse": name, "query": provider.clean(query)[:200]}]}
         if not store.claim_tool_attempt(run.run_id, targets, settings.per_job, settings.per_requirement):
-            return {"stop_reason": "tool_budget"}
+            # R7.2: a tool-cap rejection is not executed as an action; assess observed evidence
+            # if any genuine observation exists, otherwise preserve a pending tool_budget stop.
+            rejection = {"requirement_id": targets[0], "requirement_ids": list(targets),
+                         "tool_rejected": name, "reason": "tool_budget"}
+            if state["observed_tool"]:
+                return {"reply": None, "force": "tool_budget", "trace": [*state["trace"], rejection]}
+            return {"stop_reason": "tool_budget", "trace": [*state["trace"], rejection]}
         started_tool = monotonic()
         seen, queries = dict(state["seen"]), dict(state["queries"])
         event = {"requirement_id": targets[0], "requirement_ids": targets, "action": name, "call_id": tool["id"]}
@@ -217,7 +276,6 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
                     "trace": [*state["trace"], event]}
         returned = [str(row["span_id"]) for row in rows if row.get("span_id")]
         failure = next((row["error"] for row in rows if "error" in row), None)
-        query = args.get("query") if name in {"search_evidence", "get_measurement_evidence"} else None
         if isinstance(query, str):
             event["query"] = provider.clean(query)[:200]
         for key in targets:
@@ -256,12 +314,15 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
 
     return (StateGraph(Investigation)
             .add_node("prepare", prepare).add_node("decide", decide)
-            .add_node("tool", use_tool).add_node("record", record)
+            .add_node("tool", use_tool).add_node("finalize", finalize).add_node("record", record)
             .add_edge(START, "prepare").add_edge("prepare", "decide")
             .add_conditional_edges("decide", lambda state: "record" if state["stop_reason"] else
-                                   "tool" if state["reply"] else "decide", ["record", "tool", "decide"])
-            .add_conditional_edges("tool", lambda state: "record" if state["stop_reason"] else "decide",
-                                   ["record", "decide"])
+                                   "finalize" if state["force"] else "tool" if state["reply"] else "decide",
+                                   ["record", "finalize", "tool", "decide"])
+            .add_conditional_edges("tool", lambda state: "record" if state["stop_reason"] else
+                                   "finalize" if state["force"] else "decide",
+                                   ["record", "finalize", "decide"])
+            .add_edge("finalize", "record")
             .add_conditional_edges("record", lambda state: END if state["position"] == len(state["groups"])
                                    else "prepare", [END, "prepare"])
             .compile())
@@ -337,7 +398,7 @@ async def investigate(store, run: Run, provider, on_progress=None, *, resume=Fal
             with tracing_context(enabled=False):
                 result = await graph.ainvoke({
                     "groups": tuple(groups_for(groups, size)), "position": 0, "matches": previous,
-                    "trace": list(run.trace), "pending": [], "halt": "",
+                    "trace": list(run.trace), "pending": [], "halt": "", "force": "",
                 }, config={"recursion_limit": 400})
     finally:
         provider.deadline = None

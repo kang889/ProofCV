@@ -1,8 +1,10 @@
 import asyncio
+import json
 
 import pytest
 
 from eval.compare_batches import LARGE, SMALL, compare
+from proofcv.evidence.index import tokens
 from proofcv.schemas import Status
 
 
@@ -101,3 +103,63 @@ def test_retry_keeps_completed_findings_and_budget(tmp_path):
         assert store.model_attempts(run.run_id)["investigation"] > before
 
     asyncio.run(journey())
+
+
+def test_repetitive_search_is_forced_to_finalize_from_observed_evidence(monkeypatch, tmp_path):
+    """R7.2/R7.3: a model that keeps issuing the same search is redirected to a final assessment
+    from already-observed evidence, keeping Direct results instead of losing them to a budget stop."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from eval import compare_batches as fixture
+
+    class RepeatSearch(fixture.ScriptedEvidenceModel):
+        def bind_tools(self, tools, **kwargs):
+            self.can_finish = any(t["function"]["name"] == "finish_assessment" for t in tools)
+            return self
+
+        async def ainvoke(self, messages):
+            group = json.loads(next(m.content for m in messages if isinstance(m, HumanMessage)))["criteria"]
+            # On the forced-final turn (tools reduced to finish only), assess from observed evidence.
+            finalizing = any("Return the final structured assessment" in getattr(m, "content", "")
+                             for m in messages if isinstance(m, HumanMessage))
+            if self.can_finish and finalizing:
+                observed = {row["id"]: list(row["local_hits"]) for row in group}
+                for req, res in zip(messages, messages[1:]):
+                    if isinstance(req, AIMessage) and isinstance(res, ToolMessage):
+                        for key in req.tool_calls[0]["args"].get("requirement_ids", []):
+                            observed[key].extend(json.loads(res.content))
+                criteria = []
+                for row in group:
+                    words = set(tokens(row["labels"][0]))
+                    hit = next((h for h in observed[row["id"]]
+                                if h.get("span_id") and words <= set(tokens(h.get("text", "")))), None)
+                    criteria.append({"item": row["item"], "findings": [{
+                        "status": "direct" if hit else "not_found",
+                        "span_ids": [hit["span_id"]] if hit else [],
+                        "rationale": "Final assessment from observed evidence.",
+                    }]})
+                return AIMessage(content="", tool_calls=[{"name": "finish_assessment", "id": f"final-{len(messages)}",
+                                                          "args": {"criteria": criteria}}])
+            # Otherwise always request the identical search, never finishing voluntarily.
+            return AIMessage(content="", tool_calls=[{
+                "name": "search_evidence", "id": f"repeat-{len(messages)}",
+                "args": {"query": "Python", "requirement_ids": [row["id"] for row in group]},
+            }])
+
+    original = fixture.scripted_provider
+
+    def model(settings):
+        provider = original(settings)
+        provider.client = RepeatSearch()
+        return provider
+
+    monkeypatch.setattr(fixture, "scripted_provider", model)
+    metrics, run = asyncio.run(fixture.compare(tmp_path / "repeat", SMALL, 4))
+    # The run completes every criterion (no pending) despite the model never choosing to finish.
+    assert not run.pending_requirements
+    assert len(run.matches) == 4
+    # Python (searched) is Direct; the forced final assessment preserved the observed evidence.
+    rows = dict(zip((row.label for row in run.requirements), run.matches, strict=True))
+    assert rows["Python"].status == Status.DIRECT and rows["Python"].span_ids
+    # A forced-finalization event is recorded, and no fabricated tool result was added.
+    assert any(event.get("force") or event.get("reuse") for event in run.trace)
+

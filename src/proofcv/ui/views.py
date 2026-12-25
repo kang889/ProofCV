@@ -7,6 +7,7 @@ from proofcv.export.audit import export
 from proofcv.export.docx import sections
 from proofcv.schemas import Category, Criterion, SourceType, Status, Verdict, digest
 from proofcv.ui.provider import application_provider, provider_problem, qualification
+from proofcv.workflow import budget
 from proofcv.workflow.drafting import attest, generate, revise
 from proofcv.workflow.graph import investigate
 from proofcv.workflow.requirements import normalize
@@ -274,7 +275,7 @@ def row_status(match):
     return "Conflict" if match.ownership == "conflict" else match.status.value.replace("_", " ").capitalize()
 
 
-def inspector(store, run, requirement, match):
+def inspector(store, run, requirement, match, *, pending=False):
     st.markdown(f"**{requirement.label}**")
     st.text(requirement.excerpt)
     st.caption(f"{requirement.category.value.replace('_', ' ').capitalize()} · Weight {weight(requirement)}"
@@ -283,6 +284,12 @@ def inspector(store, run, requirement, match):
         st.caption(f"{requirement.operator} group · " + " | ".join(requirement.alternatives))
     if match is None:
         st.info("This criterion has not been assessed yet.")
+        return
+    if pending:
+        # R7.4: a pending criterion is queued, not an assessed Unknown — say why and keep its reason.
+        st.warning("Pending · not yet assessed. Retry the incomplete investigation to finish it.")
+        if match.gap:
+            st.caption(f"Reason · {match.rationale}")
         return
     st.text(f"Status · {row_status(match)}")
     st.text(f"{match.rationale} Ownership: {match.ownership.value.replace('_', ' ')}.")
@@ -333,23 +340,34 @@ def agent_activity(store, settings, run, draft):
 def evidence_workspace(store, settings, profile, run, posting, draft):
     st.subheader("Evidence and gaps")
     scores = score_run(store, run, draft)
-    pending = len(run.pending_requirements)
+    pending_set = set(run.pending_requirements)
+    pending = len(pending_set)
+    total = len(run.requirements)
+    assessed = total - pending
     if pending:
-        done = len(run.matches) - pending
-        st.caption(f"Partial assessment · {done} of {len(run.requirements)} criteria assessed. "
-                   "The score below covers assessed criteria only.")
-    print_fit(scores)
+        # R7.4: a partial investigation is not a finished candidate fit; withhold the headline %.
+        st.warning(f"Investigation incomplete · {assessed} of {total} assessed, {pending} pending. "
+                   "Candidate fit is pending until every criterion is assessed.")
+        if scores.denominator:
+            st.caption(f"Verified points so far · {scores.fit_points:g} of {scores.denominator} total possible "
+                       "(not a final fit).")
+        if scores.counts:
+            st.caption("Assessed · " + " · ".join(
+                f"{status.replace('_', ' ').capitalize()} {count}" for status, count in scores.counts.items()))
+    else:
+        print_fit(scores)
     agent_activity(store, settings, run, draft)
 
     by_id = {item.requirement_id: item for item in run.matches}
     status_filter = st.selectbox("Filter by status",
-                                 ["All", "Direct", "Transferable", "Not found", "Unknown", "Conflict"])
+                                 ["All", "Direct", "Transferable", "Not found", "Unknown", "Conflict", "Pending"])
     visible, table = [], []
     for row in run.requirements:
         match = by_id.get(row.requirement_id)
         if match is None:
             continue
-        status = row_status(match)
+        # R7.4: a criterion still queued for assessment is Pending, distinct from an assessed Unknown.
+        status = "Pending" if row.requirement_id in pending_set else row_status(match)
         if status_filter == "All" or status == status_filter:
             visible.append(row)
             table.append({"Requirement": row.label, "Status": status, "Weight": weight(row),
@@ -367,18 +385,21 @@ def evidence_workspace(store, settings, profile, run, posting, draft):
             index = rows[0] if rows and rows[0] < len(visible) else 0
         with panel:
             chosen = visible[index]
-            inspector(store, run, chosen, by_id.get(chosen.requirement_id))
+            inspector(store, run, chosen, by_id.get(chosen.requirement_id),
+                      pending=chosen.requirement_id in pending_set)
 
     provider = application_provider(settings, profile)
     problem = provider_problem(provider, run)
     if problem and (run.pending_requirements or not draft):
         st.caption(problem)
     if run.pending_requirements:
-        st.info(f"{len(run.pending_requirements)} criteria are unassessed. Completed evidence is saved.")
+        st.info(f"{pending} criteria are unassessed. Completed evidence is saved.")
         if run.investigation_resumes < 1 and not draft:
+            # R7.4: gate retry on the effective DB-derived budget, not raw settings defaults.
             used = store.model_attempts(run.run_id)
-            exhausted = (used.get("investigation", 0) >= settings.investigation_calls
-                         or sum(used.values()) >= settings.model_calls)
+            caps = budget.effective(settings, run.budgets, budget.group_count(total))
+            exhausted = (used.get("investigation", 0) >= caps.investigation
+                         or sum(used.values()) >= caps.total)
             if st.button("Retry incomplete investigation",
                          disabled=bool(problem or exhausted)):
                 try:

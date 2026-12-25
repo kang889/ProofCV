@@ -163,6 +163,71 @@ def test_official_replays_real_mcp_results_and_requires_first_action_per_group(s
     asyncio.run(journey())
 
 
+def test_native_forced_finalize_serializes_tool_choice_none(store, monkeypatch):
+    """R7.2: once the exploration quota is spent, the native route must send a tools-disabled
+    (tool_choice='none') structured-assessment request and assess from the observed evidence."""
+    requests = []
+    failures = []
+
+    def reply(request):
+        payload = check_request(request)
+        requests.append(payload)
+        data = json.loads(next(item["content"] for item in payload["input"] if item.get("role") == "user"))
+        criterion = data["criteria"][0]
+        span = criterion["local_hits"][0]["span_id"]
+        call_id = "call_" + criterion["id"]
+        turn = len(requests)
+        # Keep requesting a read while exploring (turns 1-3), each a genuine observation.
+        if payload["tool_choice"] != "none":
+            assert payload.get("tools"), "exploration turns must still offer tools"
+            return response([
+                {"type": "reasoning", "id": "rs", "summary": [], "encrypted_content": "opaque"},
+                {"type": "function_call", "id": f"fc_{turn}", "call_id": f"{call_id}_{turn}", "name": "read_span",
+                 "status": "completed",
+                 "arguments": json.dumps({"span_id": span, "requirement_ids": [criterion["id"]]})},
+            ])
+        # Forced final: no tools offered, structured assessment required.
+        assert not payload.get("tools")
+        return response([native_json({"findings": [{
+            "item": 1, "alternative": 1, "status": "direct", "span_ids": [span], "rationale": "From observed evidence.",
+            "gap": "", "eligibility": "unknown", "conflict": False,
+        }]})])
+
+    def capture(request):
+        try:
+            return reply(request)
+        except Exception as exc:
+            failures.append(exc)
+            raise
+
+    mock_transport(monkeypatch, capture)
+
+    async def journey():
+        settings = official()
+        original = "Built a Python exercise for a class project."
+        source, _ = add_document(store, "Synthetic.txt", original.encode(), SourceType.RESUME)
+        profile = Profile(name="Synthetic Applicant", original=original, sources=(source.source_id,))
+        store.save_profile(profile)
+        provider = Provider(settings, paid_budget=PaidBudget(250_000))
+        provider.synthetic_check = True
+        run = await start_run(store, profile, "Required: Python", settings)
+        run = run.model_copy(update={"requirements": tuple(
+            row.model_copy(update={"user_reviewed": True}) for row in run.requirements
+        )})
+        try:
+            result = await investigate(store, run, provider, group_size=1)
+        finally:
+            await provider.client.root_async_client.close()
+        if failures:
+            raise failures[0]
+        # The forced final request was sent with tools disabled and produced a real assessment.
+        assert any(payload["tool_choice"] == "none" for payload in requests)
+        assert not result.pending_requirements
+        assert result.matches[0].status == Status.DIRECT and result.matches[0].span_ids
+
+    asyncio.run(journey())
+
+
 @pytest.mark.parametrize(("schema", "wire", "value"), [
     (VerificationBatch, VerificationBatchWire, {"verdicts": [
         {"item": 1, "verdict": "supported", "reason": "Exact text.", "supported_requirements": []},

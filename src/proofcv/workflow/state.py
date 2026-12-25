@@ -25,3 +25,4 @@ class Investigation(TypedDict):
     stop_reason: str
     pending: list[str]
     halt: str
+    force: str
