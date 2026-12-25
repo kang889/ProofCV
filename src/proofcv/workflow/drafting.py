@@ -1,4 +1,5 @@
 from time import monotonic
+from typing import Literal
 
 from pydantic import Field
 
@@ -10,6 +11,38 @@ from proofcv.workflow.verify import review_event, verify_claim, verify_claims
 
 class Proposal(Record):
     lines: tuple[ResumeLine, ...] = Field(max_length=12)
+
+
+class MetricWire(Record):
+    value: str
+    unit: str
+    scope: str
+    timeframe: str
+
+
+class PropositionWire(Record):
+    text: str
+    span_ids: list[str] = Field(min_length=1, description="Exact supplied source IDs relevant to this proposition.")
+    ownership_ids: list[str] = Field(description="Only IDs with kind ownership. Use [] for ordinary resume statements.")
+    metric: MetricWire | None = Field(description="Null unless the proposition states a measured result.")
+
+
+class ResumeLineWire(Record):
+    section: Literal["Education", "Experience", "Projects", "Technical Skills"]
+    text: str
+    propositions: list[PropositionWire]
+
+
+class ProposalWire(Record):
+    lines: list[ResumeLineWire]
+
+
+class EditDecomposition(Record):
+    propositions: tuple[Proposition, ...] = Field(min_length=1, max_length=6)
+
+
+class EditDecompositionWire(Record):
+    propositions: list[PropositionWire] = Field(min_length=1, max_length=6)
 
 
 def draft_context(store, run):
@@ -60,13 +93,17 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
             "sources": clean}
     instructions = (
         "Write a concise early-career resume with no more than three lines in each standard section. "
-        "Each line needs a full atomic decomposition and exact supplied citation IDs. Cite relevant "
-        "ownership evidence. Do not infer personal contribution from a repo, include private URLs, "
-        "invent role or degree names, or generalize local metrics. Leave unsupported facts out."
+        "Each line needs a full atomic decomposition. Copy exact source keys into span_ids. "
+        "Put candidate resume statements in span_ids. Leave ownership_ids empty unless citing a separate source "
+        "with kind ownership. Do not infer personal contribution from a repo, include private URLs, "
+        "invent role or degree names, or generalize local metrics. Leave unsupported facts out. "
+        "Keep source qualifiers such as synthetic, local, class project and team. "
+        "Prefer a short exact candidate statement when it already addresses a requirement. "
+        "Use null for a proposition's metric when there is no measurement."
     )
     if provider.settings.provider == "openai":
         provider.attach_budget(store, run.run_id, "drafting")
-        proposed = await provider.structured(Proposal, instructions, data) if clean else Proposal(lines=())
+        proposed = await provider.structured(Proposal, instructions, data, wire=ProposalWire) if clean else Proposal(lines=())
     else:
         proposed = demo_proposal(context, provider)
     claims = []
@@ -83,13 +120,18 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
         for position, failed in enumerate(claims):
             if repairs >= 2:
                 break
-            if failed.verdict in {Verdict.PARTIAL, Verdict.REJECTED}:
+            if failed.verdict in {Verdict.PARTIAL, Verdict.REJECTED} or (
+                failed.verdict == Verdict.UNKNOWN and failed.verifier == "live"
+            ):
                 repairs += 1
                 try:
                     provider.attach_budget(store, run.run_id, "repair")
-                    repair = await provider.structured(ResumeLine, instructions + " Repair this one line.",
+                    repair = await provider.structured(ResumeLine, instructions + (
+                        " Repair this line. If the revised wording is uncertain, copy a relevant statement "
+                        "exactly from the candidate's own source."
+                    ),
                                                        {**data, "line": provider.clean(failed.text),
-                                                        "reason": provider.clean(failed.reason)})
+                                                        "reason": provider.clean(failed.reason)}, wire=ResumeLineWire)
                 except Exception:
                     continue
                 repair = repair.model_copy(update={"section": failed.section})
@@ -121,14 +163,18 @@ async def revise(store, run, draft, claim_id, text: str | None, provider) -> Dra
             try:
                 provider.attach_budget(store, run.run_id, "editing")
                 revised = await provider.structured(
-                    ResumeLine,
-                    "Decompose the exact edited resume line into atomic propositions without rewriting it. "
-                    "Use only supplied citation IDs, preserve metric value, unit, scope and timeframe.",
-                    {"text": provider.clean(text), "section": claim.section, "sources": [
+                    EditDecomposition,
+                    "Extract every factual assertion in the edited line as an atomic proposition. "
+                    "Keep unsupported assertions in the decomposition so the independent verifier can reject them. "
+                    "For each proposition, cite the most relevant supplied span_id values as context for verification. "
+                    "Citing context does not mean it supports the proposition. "
+                    "Leave ownership_ids empty unless using a separate source with kind ownership. "
+                    "Use metric null when there is no measured result. Preserve stated quantities and qualifiers.",
+                    {"edited_line": provider.clean(text), "sources": [
                         {"span_id": key, "text": provider.clean(span.excerpt), "kind": span.evidence_kind}
                         for key in (*ids, *ownership) if (item := read_span(store, run.run_id, key))
                         for span in (item[1],)
-                    ]},
+                    ]}, wire=EditDecompositionWire,
                 )
                 propositions = revised.propositions
             except Exception:

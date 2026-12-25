@@ -160,6 +160,17 @@ class VerificationBatch(Record):
     verdicts: tuple[ClaimVerification, ...] = Field(min_length=1, max_length=4)
 
 
+class ClaimVerificationWire(Record):
+    item: int
+    verdict: Verdict
+    reason: str
+    supported_requirements: list[str]
+
+
+class VerificationBatchWire(Record):
+    verdicts: list[ClaimVerificationWire]
+
+
 async def verify_claims(store, run, claims, provider) -> tuple[Claim, ...]:
     ready = [verification_input(store, run, claim, provider) for claim in claims]
     pending = [item for item in ready if isinstance(item, VerificationInput)]
@@ -180,8 +191,14 @@ async def verify_claims(store, run, claims, provider) -> tuple[Claim, ...]:
                     "once and only "
                     "requirements demonstrably expressed by that line with the same evidence.",
                     {"claims": [{"item": n, **item.data} for n, item in enumerate(batch, start=1)]},
+                    wire=VerificationBatchWire,
                 )
             except WorkflowError:
+                break
+            if provider.settings.is_official_openai and (
+                len(verdicts.verdicts) != len(batch) or {row.item for row in verdicts.verdicts} != set(range(1, len(batch) + 1))
+            ):
+                provider.last_error = "invalid_output"
                 break
             returned = {}
             duplicates = set()

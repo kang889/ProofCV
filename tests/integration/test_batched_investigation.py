@@ -82,7 +82,8 @@ def test_retry_keeps_completed_findings_and_budget(tmp_path):
         source, _ = add_document(store, "Synthetic resume.txt", resume.encode(), SourceType.RESUME)
         profile = Profile(name="Synthetic Retry", sources=(source.source_id,), original=resume)
         store.save_profile(profile)
-        settings = Settings(provider="openai", model="scripted-test", openai_key="offline")
+        settings = Settings(provider="openai", model="scripted-test", openai_key="offline",
+                            openai_base_url="http://127.0.0.1:9/v1")
         job = "\n".join(f"Required: {label}" for label in (*SMALL, "SQLite", "Excel"))
         run = await start_run(store, profile, job, settings)
         run = run.model_copy(update={"requirements": tuple(

@@ -19,6 +19,7 @@ class Investigation(TypedDict):
     matches: list[Match]
     findings: dict[str, dict[str, Finding]]
     attempts: int
+    observed_tool: bool
     corrected: bool
     reply: BaseMessage | None
     stop_reason: str

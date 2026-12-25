@@ -75,6 +75,7 @@ class ScriptedEvidenceModel:
 
 def scripted_provider(settings):
     provider = Provider(settings)
+    provider.synthetic_check = True
     provider.client = ScriptedEvidenceModel()
     return provider
 
@@ -93,7 +94,8 @@ async def compare(path: Path, labels, group_size: int):
     source, _ = add_document(store, "Synthetic resume.txt", resume.encode(), SourceType.RESUME)
     profile = Profile(name="Synthetic benchmark", sources=(source.source_id,), original=resume)
     store.save_profile(profile)
-    settings = Settings(provider="openai", model="synthetic-script", openai_key="offline-fixture")
+    settings = Settings(provider="openai", model="synthetic-script", openai_key="offline-fixture",
+                        openai_base_url="http://127.0.0.1:9/v1")
     posting = "\n".join(f"Required: {label}" for label in labels)
     run = await start_run(store, profile, posting, settings)
     run = run.model_copy(update={"requirements": tuple(row.model_copy(update={"user_reviewed": True})

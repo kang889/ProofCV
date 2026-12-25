@@ -1,9 +1,11 @@
 import asyncio
+from datetime import UTC, datetime
 
 from streamlit.testing.v1 import AppTest
 
 from proofcv.config import Settings
 from proofcv.ingest.intake import attach, import_input, load_intake
+from proofcv.live_check import Qualification, fingerprint
 from proofcv.workflow.provider import Provider, ProviderError
 from proofcv.workflow.service import start_run
 
@@ -12,7 +14,8 @@ def test_timeout_keeps_local_review_available_after_reload(store, monkeypatch):
     from proofcv import config
     from proofcv.workflow import service
 
-    settings = Settings(data_dir=store.path.parent, provider="openai", model="synthetic-test", openai_key="fixture")
+    settings = Settings(data_dir=store.path.parent, provider="openai", model="synthetic-test", openai_key="fixture",
+                        openai_base_url="http://127.0.0.1:9/v1")
     monkeypatch.setattr(config, "load_settings", lambda: settings)
     intake = attach(load_intake(store), import_input(store, "master_resume", "text", "Alex Sample\nUsed Python."))
     store.save_intake(intake)
@@ -21,13 +24,16 @@ def test_timeout_keeps_local_review_available_after_reload(store, monkeypatch):
     store.save_intake(intake.model_copy(update={"run_id": run.run_id}))
     provider = Provider(settings)
 
-    async def timeout(*args):
+    async def timeout(*args, **kwargs):
         assert provider.reserve()
         raise ProviderError("timeout", "The configured provider timed out.")
 
     monkeypatch.setattr(provider, "structured", timeout)
     monkeypatch.setattr(service, "provider_for", lambda *args: provider)
     app = AppTest.from_file("src/proofcv/ui/app.py").run()
+    app.session_state["live_qualification"] = Qualification(
+        {"code": "ready", "checked_at": datetime.now(UTC).isoformat()}, fingerprint(settings),
+    )
     next(button for button in app.button if button.label == "Open saved analysis").click().run()
     next(button for button in app.button if button.label == "Retry AI interpretation").click().run()
     assert not app.exception

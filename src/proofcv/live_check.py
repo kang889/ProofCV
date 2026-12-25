@@ -1,16 +1,18 @@
-"""Run bounded live acceptance checks on synthetic data with the configured free route."""
+"""Run bounded live acceptance checks on synthetic data with the configured provider."""
 import argparse
 import asyncio
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, DecimalException
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
 import httpx
 
-from proofcv.config import Settings, load_settings
+from proofcv.config import OPENAI_ENDPOINT, Settings, load_settings
 from proofcv.evidence.index import read_span
 from proofcv.export.audit import export
 from proofcv.export.pdf import executable
@@ -19,24 +21,36 @@ from proofcv.schemas import Claim, Profile, Proposition, SourceType, Status, Ver
 from proofcv.storage import Storage
 from proofcv.workflow.drafting import attest, generate, revise
 from proofcv.workflow.graph import STOP_REASONS, investigate
-from proofcv.workflow.provider import Provider, ProviderError, STATUS_ERRORS
+from proofcv.workflow.provider import PaidBudget, Provider, ProviderError, STATUS_ERRORS
 from proofcv.workflow.scoring import score_run
 from proofcv.workflow.service import start_run
 from proofcv.workflow.state import WorkflowError
 from proofcv.workflow.verify import approve, verify_claims
 
 
-SCHEMA_VERSION = "proofcv-r4/v2"
+SCHEMA_VERSION = "proofcv-r5/responses-v2"
 OPENROUTER = "https://openrouter.ai/api/v1"
 PYTHON = "Built a Python inventory application for a synthetic class project."
 CONTAINERS = "Packaged the application in containers for local practice."
 INFLATED = "Led the entire Python inventory project and managed the project team."
-JOB = "Requirements\n- Python\n- Docker\n"
+SCALE_SUPPORTED = {
+    "SQL": "Wrote SQL queries for a synthetic inventory database.",
+    "Git": "Used Git to track revisions to the class project.",
+    "SQLite": "Stored the practice application's records in SQLite.",
+    "HTML": "Built an HTML form for the practice inventory page.",
+    "CSS": "Styled the practice inventory page with CSS.",
+    "Excel": "Maintained an Excel workbook to reconcile synthetic inventory records.",
+    "Pandas": "Used Pandas to clean synthetic inventory tables.",
+    "Bash": "Wrote Bash scripts for local practice workflows.",
+}
+SCALE_ABSENT = ("Kubernetes", "Terraform", "Redis", "Snowflake", "Grafana", "Rust", "Figma")
 
 
 def fingerprint(settings):
     key = settings.openai_key.get_secret_value() if settings.openai_key else ""
-    return digest(f"{SCHEMA_VERSION}\n{settings.model}\n{settings.openai_base_url}\n{settings.request_seconds}\n{key}")
+    configuration = [SCHEMA_VERSION, settings.provider, settings.model, settings.openai_base_url,
+                     settings.request_seconds, settings.max_output_tokens, settings.reasoning_effort, settings.allow_paid]
+    return digest(json.dumps([*configuration, key]))
 
 
 @dataclass(frozen=True)
@@ -115,11 +129,18 @@ def require_rejection(callback):
     raise ProviderError("verification_gate", "An unsupported draft unexpectedly passed human approval checks.")
 
 
-async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *, full):
+async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *, stage):
+    scale = stage == "scale"
+    minimal = stage == "minimal" and settings.is_official_openai
+    supported = {"Python": PYTHON, **(SCALE_SUPPORTED if scale else {})}
+    labels = ("Python",) if minimal else (
+        ("Python", "Docker", *SCALE_SUPPORTED, *SCALE_ABSENT) if scale else ("Python", "Docker")
+    )
+    job = "Requirements\n" + "\n".join(f"- {label}" for label in labels)
     with TemporaryDirectory(prefix="proofcv-live-") as folder:
         store = Storage(Path(folder) / "proofcv.sqlite3")
         store.initialize()
-        resume = f"{PYTHON}\n{CONTAINERS}"
+        resume = "\n".join([*supported.values(), *(() if minimal else (CONTAINERS,))])
         master, _ = add_document(store, "Synthetic master.txt", resume.encode(), SourceType.RESUME)
         notes, _ = add_document(store, "Synthetic team.txt",
                                 b"The class team tried Docker. Candidate leadership and personal Docker use are unconfirmed.",
@@ -128,10 +149,10 @@ async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *
                           sources=(master.source_id, notes.source_id))
         store.save_profile(profile)
         metrics["stage"] = "extraction"
-        run = await start_run(store, profile, JOB, settings)
-        passed([row.label for row in run.requirements] == ["Python", "Docker"] and all(
-            JOB[start:end] == row.excerpt for row in run.requirements for start, end in row.source_ranges),
-            "extraction_gate", "Synthetic requirement extraction did not preserve both criteria and exact posting ranges.")
+        run = await start_run(store, profile, job, settings)
+        passed(tuple(row.label for row in run.requirements) == labels and all(
+            job[start:end] == row.excerpt for row in run.requirements for start, end in row.source_ranges),
+            "extraction_gate", "Synthetic requirement extraction did not preserve every criterion and exact posting range.")
         run = run.model_copy(update={"requirements": tuple(
             row.model_copy(update={"user_reviewed": True}) for row in run.requirements
         )})
@@ -146,17 +167,27 @@ async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *
             metrics["corrections"] = [event["correction"] for event in run.trace if "correction" in event]
             metrics["scores"] = score_run(store, run).counts
             metrics["fit"] = score_run(store, run).fit
+            matches = {row.label: match for row, match in zip(run.requirements, run.matches, strict=True)}
+            if scale:
+                metrics["scale"] = scale_results(store, run, matches, supported)
             stopped = next((reason for reason in metrics["stops"] if reason != "assessed"), "agent_gate")
             passed(not run.pending_requirements, stopped,
                    STOP_REASONS.get(stopped, "The synthetic investigation stopped before completing the assessment."))
             passed(any(item.get("span_ids") and not item.get("error") for item in metrics["mcp"]),
                    "mcp_gate", "The model returned no successful evidence action with real MCP results.")
-            python, docker = run.matches
-            passed(python.status == Status.DIRECT and python.span_ids and docker.status != Status.DIRECT,
+            python = matches["Python"]
+            docker = matches.get("Docker")
+            passed(python.status == Status.DIRECT and python.span_ids and (docker is None or docker.status != Status.DIRECT),
                    "scoring_gate", "The investigation did not support Python or overstated the team-only Docker evidence.")
+            observed = {key for action in metrics["mcp"] for key in action.get("span_ids", ()) if not action.get("error")}
             span_id = next((key for key in python.span_ids
                            if (found := read_span(store, run.run_id, key, exact=True)) and PYTHON in found[1].excerpt), "")
-            passed(span_id, "citation_gate", "The Python assessment did not cite the exact candidate statement.")
+            passed(span_id and (not minimal or span_id in observed), "citation_gate",
+                   "The Python assessment did not cite the exact candidate statement observed through MCP.")
+            if scale:
+                passed(metrics["scale"]["supported_with_exact_citations"] == len(supported)
+                       and not metrics["scale"]["false_positive"] and not metrics["scale"]["invalid_citations"],
+                       "scale_scoring_gate", "The scale run missed expected evidence or credited an unsupported criterion.")
             good, bad = (Claim(claim_id=key, text=text, section="Projects",
                                propositions=(Proposition(text=text, span_ids=(span_id,)),))
                          for key, text in (("synthetic-supported", PYTHON), ("synthetic-inflated", INFLATED)))
@@ -167,9 +198,10 @@ async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *
             if provider.last_error:
                 metrics["verification_error"] = provider.last_error
             passed(good.verifier == bad.verifier == "live" and good.verdict == Verdict.SUPPORTED
-                   and bad.verdict == Verdict.REJECTED, "verification_gate",
-                   "The independent live verifier did not support the exact statement and reject the inflated statement.")
-            if not full:
+                   and bad.verdict == Verdict.REJECTED, provider.last_error or "verification_gate",
+                   STOP_REASONS.get(provider.last_error,
+                                    "The independent live verifier did not support the exact claim and reject the inflated claim."))
+            if stage == "minimal":
                 return
             observed = set()
             adaptive = False
@@ -178,10 +210,13 @@ async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *
                 adaptive |= bool(observed and item.get("query") and ids - observed)
                 adaptive |= bool(item["action"] == "read_span" and ids & observed)
                 observed.update(ids)
-            passed(adaptive or bool(docker.span_ids and set(docker.span_ids) & observed),
+            passed(scale or adaptive or bool(docker.span_ids and set(docker.span_ids) & observed),
                    "adaptation_gate", "The run did not demonstrate follow-up using observed evidence.")
             metrics["stage"] = "generation"
             run, draft = await generate(store, run, provider)
+            metrics["draft_verdicts"] = dict(Counter(f"{claim.verifier or 'local'}:{claim.verdict}" for claim in draft.claims))
+            if local_reasons := Counter(claim.reason for claim in draft.claims if not claim.verifier and claim.reason):
+                metrics["draft_local_reasons"] = dict(local_reasons)
             kept = tuple(claim for claim in draft.claims if claim.verifier == "live" and claim.verdict == Verdict.SUPPORTED)
             passed(kept, "draft_gate", "Generation did not produce any independently verified live lines.")
             metrics["stage"] = "inflated edit"
@@ -189,6 +224,8 @@ async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *
             edited = await revise(store, run, draft, victim.claim_id, INFLATED, provider)
             edit = next(claim for claim in edited.claims if claim.claim_id == victim.claim_id)
             metrics["edit_verdict"] = f"{edit.verifier or 'local'}:{edit.verdict}"
+            if edit.verdict == Verdict.UNKNOWN and provider.last_error:
+                metrics["edit_error"] = provider.last_error
             passed(edit.verdict == Verdict.REJECTED, "edit_gate", "The inflated edit did not receive a rejection.")
             require_rejection(lambda: approve(store, profile, run, edited))
             metrics["stage"] = "confirmation and export"
@@ -208,31 +245,72 @@ async def synthetic_run(settings: Settings, provider: Provider, metrics: dict, *
             metrics["attempts"] = store.model_attempts(run.run_id)
 
 
-async def check(settings, *, attempts=12, full=False):
+def scale_results(store, run, matches, supported):
+    metrics = {"expected_supported": len(supported), "expected_absent": len(SCALE_ABSENT),
+               "supported_with_exact_citations": 0, "absent_not_found": 0, "false_positive": 0, "invalid_citations": 0}
+    for label, match in matches.items():
+        sources = [read_span(store, run.run_id, key, exact=True) for key in match.span_ids]
+        metrics["invalid_citations"] += sum(source is None for source in sources)
+        if label in supported and match.status == Status.DIRECT:
+            metrics["supported_with_exact_citations"] += any(
+                found and found[0].source_type == SourceType.RESUME and supported[label] in found[1].excerpt
+                for found in sources
+            )
+        elif label in SCALE_ABSENT:
+            metrics["absent_not_found"] += match.status == Status.NOT_FOUND
+            metrics["false_positive"] += match.status in {Status.DIRECT, Status.TRANSFERABLE}
+    return metrics
+
+
+async def check(settings, *, attempts=12, stage="minimal", budget=None):
     started = monotonic()
-    provider = Provider(settings)
+    provider = Provider(settings, paid_budget=budget)
     provider.synthetic_check = True
     provider.attempt_limit = attempts
-    result = {"model": settings.model, "endpoint": settings.openai_base_url or "OpenAI default",
-              "schema": SCHEMA_VERSION, "stage": "screening"}
+    native = settings.is_official_openai
+    result = {"model": settings.model, "endpoint": settings.openai_base_url or OPENAI_ENDPOINT,
+              "api": "responses" if native else "chat_completions",
+              "reasoning_effort": settings.reasoning_effort if native else None,
+              "schema": SCHEMA_VERSION, "test": stage, "stage": "screening"}
     try:
         await screen(settings)
-        await synthetic_run(settings, provider, result, full=full)
+        provider.require_ready()
+        await synthetic_run(settings, provider, result, stage=stage)
         result.update(code="ready", message="Synthetic evidence tools and independent verification passed.")
     except ProviderError as exc:
         result.update(code=exc.code, message=str(exc))
     except WorkflowError:
         result.update(code="application_gate", message="A production application safety or export check failed.")
+    finally:
+        if native and budget and provider.client is not None:
+            await provider.client.root_async_client.close()
     result.update(checked_at=datetime.now(UTC).isoformat(timespec="seconds"),
                   seconds=round(monotonic() - started, 2), **provider.usage())
+    if provider.request_error:
+        result["request_error"] = provider.request_error
+    if budget:
+        result.update(approved_usd=budget.limit / 1_000_000, reserved_usd=budget.reserved / 1_000_000)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     with (settings.data_dir / "provider-checks.jsonl").open("a", encoding="utf-8") as log:
         log.write(json.dumps(result) + "\n")
     return Qualification(result, fingerprint(settings))
 
 
-async def cli(args):
-    settings = load_settings()
+async def cli(args, settings):
+    if settings.is_official_openai:
+        budget = PaidBudget(args.max_usd)
+        stages = ["minimal"]
+        if args.stage in {"full", "scale"}:
+            stages.extend(["full"] * args.repeat)
+        if args.stage == "scale":
+            stages.append("scale")
+        for stage in stages:
+            outcome = await check(settings, attempts=8 if stage == "minimal" else settings.model_calls,
+                                  stage=stage, budget=budget)
+            print(json.dumps(outcome.record), flush=True)
+            if not outcome.ready(settings):
+                return 1
+        return 0
     remaining = 20
     models = args.model or [settings.model]
     for model in models:
@@ -241,10 +319,10 @@ async def cli(args):
         print(json.dumps(qualified.record), flush=True)
         remaining -= qualified.record["model_calls"]
         if qualified.ready(config):
-            if not args.full:
+            if args.stage == "minimal":
                 return 0
             for _ in range(args.repeat):
-                outcome = await check(config, attempts=config.model_calls, full=True)
+                outcome = await check(config, attempts=config.model_calls, stage="full")
                 print(json.dumps(outcome.record), flush=True)
                 if not outcome.ready(config):
                     return 1
@@ -254,17 +332,42 @@ async def cli(args):
     return 1
 
 
+def paid_allowance(value):
+    try:
+        amount = Decimal(value) * 1_000_000
+        if amount.is_finite() and 1 <= amount <= 5_000_000 and amount == amount.to_integral_value():
+            return int(amount)
+    except DecimalException:
+        pass
+    raise argparse.ArgumentTypeError("Enter a synthetic test allowance from 0.000001 to 5.00 USD.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", action="append", help="Exact free model ID, up to three candidates")
-    parser.add_argument("--full", action="store_true", help="Also run the full generation, edit and export smoke")
+    parser.add_argument("--model", action="append", help="Configured official model ID or an exact free OpenRouter ID")
+    stages = parser.add_mutually_exclusive_group()
+    stages.add_argument("--stage", choices=("minimal", "full", "scale"), default="minimal")
+    stages.add_argument("--full", dest="stage", action="store_const", const="full",
+                        help="Run qualification followed by generation, edit and export")
     parser.add_argument("--repeat", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--allow-paid", action="store_true", help="Approve official OpenAI synthetic calls for this command")
+    parser.add_argument("--max-usd", type=paid_allowance, help="Approved total USD allowance for this synthetic command")
     args = parser.parse_args()
     if len(args.model or ()) > 3:
         parser.error("Test at most three candidate models.")
-    if not load_settings().is_openrouter:
-        parser.error("This CLI requires the configured OpenRouter endpoint and uses free routing only.")
-    raise SystemExit(asyncio.run(cli(args)))
+    settings = load_settings()
+    if settings.provider != "openai" or not (settings.is_official_openai or settings.is_openrouter):
+        parser.error("Configure the official OpenAI or OpenRouter endpoint in .env.")
+    if settings.is_official_openai:
+        if settings.provider_error:
+            parser.error(settings.provider_error)
+        if args.model and args.model != [settings.model]:
+            parser.error("Use the exact official model configured in .env.")
+        if not args.allow_paid or args.max_usd is None:
+            parser.error("Use --allow-paid with an explicitly approved --max-usd allowance.")
+    elif args.stage == "scale" or args.allow_paid or args.max_usd is not None:
+        parser.error("Scale and paid budget options require the official OpenAI endpoint.")
+    raise SystemExit(asyncio.run(cli(args, settings)))
 
 
 if __name__ == "__main__":

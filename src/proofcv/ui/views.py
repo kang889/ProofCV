@@ -7,7 +7,7 @@ from proofcv.evidence.index import authorized_sources, read_span
 from proofcv.export.audit import export
 from proofcv.export.docx import sections
 from proofcv.schemas import Category, Criterion, Profile, SourceType, Status, Verdict, digest
-from proofcv.ui.provider import application_provider, model_status, qualification
+from proofcv.ui.provider import application_provider, model_status, provider_problem, qualification
 from proofcv.workflow.drafting import attest, generate, revise
 from proofcv.workflow.graph import investigate
 from proofcv.workflow.requirements import normalize
@@ -110,13 +110,7 @@ def recovery_actions(store, settings, profile, run, posting, pending, blocked):
 
 def requirements_form(store, settings, profile, run, posting):
     provider = application_provider(settings, profile)
-    provider_problem = ""
-    try:
-        provider.require_ready()
-    except WorkflowError as exc:
-        provider_problem = str(exc)
-    if run.model != provider.identity:
-        provider_problem = "This analysis uses a different model. Its results are saved under that model."
+    problem = provider_problem(provider, run)
 
     pending = pending_report(run, posting).pending
     edited, changed = [], False
@@ -174,22 +168,22 @@ def requirements_form(store, settings, profile, run, posting):
         return
     recovery_actions(store, settings, profile, run, posting, pending, changed)
     if pending and settings.provider == "openai":
-        if st.button("Retry AI interpretation", disabled=bool(provider_problem or changed)):
+        if st.button("Retry AI interpretation", disabled=bool(problem or changed)):
             try:
                 with st.spinner("Interpreting unresolved segments from the saved posting..."):
                     asyncio.run(retry_extraction(store, run.run_id, settings, qualification()))
                 st.rerun()
             except WorkflowError as exc:
                 st.error(str(exc))
-    if provider_problem:
-        st.caption(provider_problem)
+    if problem:
+        st.caption(problem)
     if changed:
         st.caption("Save your changes before investigating.")
     reviewed = (bool(run.requirements) and len(run.requirements) <= 24 and
                 all(row.user_reviewed for row in run.requirements) and
                 (not needs_ack or acknowledged and run.extraction.get("acknowledged")))
     label = "Confirm and investigate" if settings.provider == "openai" else "Confirm and investigate in demo mode"
-    if st.button(label, type="primary", disabled=bool(provider_problem or not reviewed or changed)):
+    if st.button(label, type="primary", disabled=bool(problem or not reviewed or changed)):
         try:
             (saved, _, _), _ = saved_requirements(store, run.run_id)
             if run != saved:
@@ -314,21 +308,18 @@ def analyse_view(store, settings, profile, current):
             st.text(f"{scope} · {detail.replace('_', ' ')}")
             if query := event.get("query"):
                 st.text(query)
+    provider = application_provider(settings, profile)
+    problem = provider_problem(provider, run)
+    if problem and (run.pending_requirements or not draft):
+        st.caption(problem)
     if run.pending_requirements:
         st.info(f"{len(run.pending_requirements)} criteria are unassessed. Completed evidence is saved.")
-        provider = application_provider(settings, profile)
-        ready = provider.identity == run.model
-        try:
-            provider.require_ready()
-        except WorkflowError as exc:
-            ready = False
-            st.caption(str(exc))
         if run.investigation_resumes < 1 and not draft:
             used = store.model_attempts(run.run_id)
             exhausted = (used.get("investigation", 0) >= settings.investigation_calls
                          or sum(used.values()) >= settings.model_calls)
             if st.button("Retry incomplete investigation",
-                         disabled=bool(not ready or exhausted)):
+                         disabled=bool(problem or exhausted)):
                 try:
                     with st.spinner("Retrying incomplete criteria…"):
                         resumed = asyncio.run(investigate(store, run, provider, resume=True))
@@ -343,10 +334,10 @@ def analyse_view(store, settings, profile, current):
     if draft:
         if st.button("Open draft", type="primary"):
             go("Review & export")
-    elif st.button("Generate resume", type="primary", disabled=bool(settings.provider_error)):
+    elif st.button("Generate resume", type="primary", disabled=bool(problem)):
         try:
             with st.spinner("Drafting and independently checking each line…"):
-                reviewed, draft = asyncio.run(generate(store, run, application_provider(settings, profile)))
+                reviewed, draft = asyncio.run(generate(store, run, provider))
                 store.save_run(reviewed, draft=draft)
             go("Review & export")
         except WorkflowError as exc:
@@ -369,6 +360,8 @@ def review_view(store, settings, candidate, current):
             go("Requirements & evidence")
         return
     run, _, draft = current
+    provider = application_provider(settings, candidate)
+    problem = provider_problem(provider, run)
     profile = store.profile()
     if profile and profile.version != candidate.version:
         profile = None
@@ -403,6 +396,8 @@ def review_view(store, settings, candidate, current):
                 st.warning("The run found no lines that could be proposed. Add evidence in Inputs and analyse again.")
     with evidence:
         st.subheader("Claim evidence")
+        if problem:
+            st.caption(problem)
         for number, claim in enumerate(draft.claims, 1):
             title = f"Line {number} · {claim.verdict.value.capitalize()}"
             if claim.attestation_required:
@@ -417,7 +412,7 @@ def review_view(store, settings, candidate, current):
                         save_draft(store, run, attest(draft, claim.claim_id))
                 with st.form(f"edit-{claim.claim_id}"):
                     text = st.text_input(f"Edit line {number}", value=claim.text, max_chars=500)
-                    edit = st.form_submit_button(f"Recheck line {number}")
+                    edit = st.form_submit_button(f"Recheck line {number}", disabled=bool(problem))
                     remove = st.form_submit_button(f"Remove line {number}")
                 if edit or remove:
                     if edit and not text.strip():
@@ -426,7 +421,7 @@ def review_view(store, settings, candidate, current):
                         try:
                             changed = asyncio.run(revise(store, run, draft, claim.claim_id,
                                                          text.strip() if edit else None,
-                                                         application_provider(settings, candidate)))
+                                                         provider))
                             save_draft(store, run, changed)
                         except (WorkflowError, ValueError) as exc:
                             st.error(str(exc))

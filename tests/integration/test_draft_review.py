@@ -49,7 +49,9 @@ def test_live_verifier_batches_original_sources_and_blocks_missing_results(store
     from proofcv.workflow.verify import VerificationBatch, verify_claims
 
     profile, run, _ = sample
-    model = Provider(Settings(provider="openai", model="synthetic-verifier", openai_key="offline-fixture"))
+    model = Provider(Settings(provider="openai", model="synthetic-verifier", openai_key="offline-fixture",
+                              openai_base_url="http://127.0.0.1:9/v1"))
+    model.synthetic_check = True
     run = run.model_copy(update={"model": model.identity})
     store.save_run(run)
     spans = [span for _, span in search(store, run.run_id, "Python workloads")]
@@ -78,3 +80,52 @@ def test_live_verifier_batches_original_sources_and_blocks_missing_results(store
     draft = attest(Draft(run_id=run.run_id, profile_version=profile.version, claims=verified), "0")
     with pytest.raises(WorkflowError, match="Reverify"):
         approve(store, profile, run, draft)
+
+
+@pytest.mark.parametrize("outage", [False, True])
+def test_draft_repairs_semantic_unknown_once_and_does_not_retry_an_outage(store, sample, monkeypatch, outage):
+    from proofcv.evidence.index import search
+    from proofcv.schemas import Match, Proposition, ResumeLine, Status
+    from proofcv.workflow.drafting import Proposal
+    from proofcv.workflow.provider import ProviderError
+    from proofcv.workflow.verify import VerificationBatch
+
+    _, run, job = sample
+    provider = Provider(Settings(provider="openai", model="fixture", openai_key="fixture",
+                                 openai_base_url="http://127.0.0.1:9/v1"))
+    provider.synthetic_check = True
+    _, span = search(store, run.run_id, "Python")[0]
+    line = ResumeLine(section="Projects", text=span.excerpt,
+                      propositions=(Proposition(text=span.excerpt, span_ids=(span.span_id,)),))
+    calls = []
+
+    async def structured(schema, instruction, data, **kwargs):
+        calls.append(schema)
+        if schema is Proposal:
+            return Proposal(lines=(line,))
+        if schema is ResumeLine:
+            return line
+        if outage:
+            raise ProviderError("timeout", "Synthetic verifier unavailable.")
+        return VerificationBatch.model_validate({"verdicts": [{
+            "item": 1, "verdict": "supported" if ResumeLine in calls else "unknown", "reason": "Synthetic verdict.",
+        }]})
+
+    monkeypatch.setattr(provider, "structured", structured)
+
+    async def journey():
+        requirements = await extract(job, Provider(Settings()))
+        match = Match(requirement_id=requirements[0].requirement_id, status=Status.DIRECT,
+                      rationale="Exact synthetic evidence.", span_ids=(span.span_id,))
+        assessed = run.model_copy(update={"status": "investigated", "model": provider.identity,
+                                          "requirements": requirements, "matches": (match,)})
+        store.save_run(assessed)
+        _, draft = await generate(store, assessed, provider)
+        if outage:
+            assert calls == [Proposal, VerificationBatch]
+            assert draft.claims[0].verdict == Verdict.UNKNOWN
+        else:
+            assert calls == [Proposal, VerificationBatch, ResumeLine, VerificationBatch]
+            assert draft.claims[0].verifier == "live" and draft.claims[0].verdict == Verdict.SUPPORTED
+
+    asyncio.run(journey())

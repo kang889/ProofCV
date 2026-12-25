@@ -94,6 +94,20 @@ class Enrichment(Record):
     requirements: tuple[EnrichedCriterion, ...] = Field(max_length=24)
 
 
+class EnrichedCriterionWire(Record):
+    source_id: str
+    label: str
+    category: Category
+    operator: Literal["single", "AND", "OR"]
+    alternatives: list[str]
+    minimum: str
+    priority: Literal["standard", "high", "ambiguous"]
+
+
+class EnrichmentWire(Record):
+    requirements: list[EnrichedCriterionWire]
+
+
 @dataclass(frozen=True)
 class ExtractionReport:
     rows: tuple[Requirement, ...]
@@ -146,7 +160,7 @@ async def extract_report(job: str, provider: Provider, *, saved: ExtractionRepor
                 Enrichment,
                 "Extract only explicit job criteria from the supplied text segments. Use an input source_id. "
                 "Keep exact stated minimums and qualifiers, and omit headings and unrelated text.",
-                {"segments": context},
+                {"segments": context}, wire=EnrichmentWire,
             )
         additions = []
         covered = set()

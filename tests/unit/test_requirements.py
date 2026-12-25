@@ -18,7 +18,7 @@ def test_extraction_explains_provider_errors(monkeypatch, status, message):
     provider = Provider(Settings())
     monkeypatch.setattr(provider, "client", object())
 
-    async def structured(*args):
+    async def structured(*args, **kwargs):
         response = httpx.Response(status, request=httpx.Request("POST", "https://example.test"))
         raise APIStatusError("Sensitive upstream error detail", response=response, body=None)
 
@@ -34,7 +34,7 @@ def test_extraction_stops_waiting_for_provider(monkeypatch):
     monkeypatch.setattr(requirements, "EXTRACTION_TIMEOUT_SECONDS", 0.01)
     cancelled = False
 
-    async def structured(*args):
+    async def structured(*args, **kwargs):
         nonlocal cancelled
         try:
             await asyncio.Event().wait()
@@ -71,7 +71,7 @@ def test_structured_posting_needs_no_provider_and_keeps_all_bullets(monkeypatch)
     provider = Provider(Settings(provider="openai"))
     monkeypatch.setattr(provider, "client", object())
 
-    async def unexpected(*args):
+    async def unexpected(*args, **kwargs):
         raise AssertionError("Structured posting called the provider")
 
     monkeypatch.setattr(provider, "structured", unexpected)
@@ -104,7 +104,7 @@ def test_equivalent_list_formats_keep_semantics_and_raw_offsets(monkeypatch, sty
     provider = Provider(Settings(provider="openai"))
     monkeypatch.setattr(provider, "client", object())
 
-    async def unexpected(*args):
+    async def unexpected(*args, **kwargs):
         raise AssertionError("A complete formatted posting called the provider")
 
     monkeypatch.setattr(provider, "structured", unexpected)
@@ -122,7 +122,7 @@ def test_enrichment_resolves_server_owned_excerpt_ids(monkeypatch):
     provider = Provider(Settings(provider="openai"))
     monkeypatch.setattr(provider, "client", object())
 
-    async def structured(schema, instruction, data):
+    async def structured(schema, instruction, data, **kwargs):
         return schema.model_validate({"requirements": [
             {"label": "Spreadsheets", "category": "preferred", "source_id": next(iter(data["segments"]))},
         ]})
@@ -132,7 +132,7 @@ def test_enrichment_resolves_server_owned_excerpt_ids(monkeypatch):
     report = asyncio.run(extract_report(job, provider))
     assert report.method == "enriched" and report.rows[0].excerpt == job
 
-    async def invalid(schema, instruction, data):
+    async def invalid(schema, instruction, data, **kwargs):
         return schema.model_validate({"requirements": [
             {"label": "Fabricated", "category": "required", "source_id": "fake"},
         ]})
@@ -177,7 +177,7 @@ def test_failed_retry_and_partial_merge_use_saved_run(store, sample, monkeypatch
     monkeypatch.setattr(provider, "client", object())
     monkeypatch.setattr(service, "provider_for", lambda *args: provider)
 
-    async def flaky(schema, instruction, data):
+    async def flaky(schema, instruction, data, **kwargs):
         assert store.load_run(run.run_id)[0].requirements == run.requirements
         assert provider.reserve()
         if store.model_attempts(run.run_id)["extraction"] == 1:

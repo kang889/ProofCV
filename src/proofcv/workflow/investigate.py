@@ -1,4 +1,5 @@
 import json
+from typing import Literal
 
 from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import Field, ValidationError
@@ -22,6 +23,37 @@ class NumberedAssessment(Record):
 
 class BatchAssessment(Record):
     criteria: tuple[NumberedAssessment, ...] = Field(min_length=1, max_length=4)
+
+
+class AssessmentItemWire(Record):
+    item: int = Field(description="The criterion item number from the input, starting at 1.")
+    alternative: int = Field(description="The alternative's position in that criterion's labels, starting at 1.")
+    status: Status
+    span_ids: list[str]
+    rationale: str
+    gap: str
+    eligibility: Literal["met", "not met", "unknown"]
+    conflict: bool
+
+
+class AssessmentWire(Record):
+    findings: list[AssessmentItemWire]
+
+
+def native_assessment(parsed, group):
+    findings = AssessmentWire.model_validate(parsed).findings
+    expected = {(i, j): (row.requirement_id, label)
+                for i, row in enumerate(group, start=1) for j, label in enumerate(alternatives(row), start=1)}
+    if len(findings) != len(expected) or {(row.item, row.alternative) for row in findings} != expected.keys():
+        raise ValueError("The assessment must cover each numbered criterion and alternative exactly once.")
+    raw = {row.requirement_id: {"findings": {}} for row in group}
+    for entry in findings:
+        key, label = expected[entry.item, entry.alternative]
+        raw[key]["findings"][label] = Finding(
+            **entry.model_dump(exclude={"item", "alternative", "conflict"}),
+            ownership=Ownership.CONFLICT if entry.conflict else Ownership.UNKNOWN,
+        )
+    return raw
 
 
 def alternatives(requirement: Requirement) -> tuple[str, ...]:
@@ -52,14 +84,21 @@ def shortlist(store, run_id, group):
 
 
 def model_messages(group, hits, provider, incomplete):
+    outcome = (
+        "After an evidence tool result, either request a useful follow-up tool or return the structured assessment. "
+        "Return one finding per numbered criterion and numbered alternative, both starting at 1. "
+        "Use an empty span_ids array when no evidence is cited. "
+        if provider.settings.provider == "openai" and provider.settings.is_official_openai else
+        "Use a read-only tool or finish_assessment. Finish with an array containing each criterion item number "
+        "once. List the alternative findings in the same order as the input labels. "
+    )
     return messages(
-        "Use a read-only tool or finish_assessment. Prefer exact implemented behavior and candidate "
+        outcome + "Prefer exact implemented behavior and candidate "
         "contribution over keyword mentions. Read exact spans before citing shortlist evidence for personal ownership. "
         "Investigate unclear results using search variants, exact spans, "
         "repo ownership or measurements. When a criterion has only team evidence, search for related candidate work "
         "using alternative terms. For each action name the relevant requirement IDs. Cite only spans "
-        "seen for that requirement. Finish with an array containing each criterion item number once. "
-        "List the alternative findings in the same order as the input labels. "
+        "seen for that requirement. "
         "Unknown if evidence is inaccessible, ambiguous or contradictory. Reserve not_found for "
         "completed searches. No eligibility inference from missing evidence.",
         {"criteria": [{"id": row.requirement_id, "item": index, "excerpt": provider.clean(row.excerpt),
@@ -156,14 +195,25 @@ def finish_schema():
     }}
 
 
-def targeted_schema(schema, group):
+def targeted_schema(schema, group, *, strict=False):
     function = schema["function"]
     params = function["parameters"]
     targets = {"type": "array", "minItems": 1, "maxItems": len(group),
                "items": {"type": "string", "enum": [row.requirement_id for row in group]}}
+    properties = {**params.get("properties", {}), "requirement_ids": targets}
+    required = [*params.get("required", []), "requirement_ids"]
+    if strict:
+        function = {**function, "strict": True}
+        for key in properties.keys() - set(required):
+            option = {k: v for k, v in properties[key].items() if k != "default"}
+            choices = option.get("anyOf", [option])
+            if not any(choice.get("type") == "null" for choice in choices):
+                choices = [*choices, {"type": "null"}]
+            properties[key] = {"anyOf": choices, "description": "Use null for the tool's default."}
+        params = {**params, "additionalProperties": False}
+        required = list(properties)
     return {**schema, "function": {**function, "parameters": {
-        **params, "properties": {**params.get("properties", {}), "requirement_ids": targets},
-        "required": [*params.get("required", []), "requirement_ids"],
+        **params, "properties": properties, "required": required,
     }}}
 
 

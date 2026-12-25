@@ -11,8 +11,8 @@ from proofcv.evidence import mcp_client
 from proofcv.evidence.index import authorized_sources
 from proofcv.schemas import Match, Run, SourceType, Status
 from proofcv.workflow.investigate import (
-    BatchAssessment, alternatives, clean_result, demo_turn, finish_schema, groups_for, model_messages,
-    shortlist, targeted_schema, unknown, validate_assessment,
+    AssessmentWire, BatchAssessment, alternatives, clean_result, demo_turn, finish_schema, groups_for,
+    model_messages, native_assessment, shortlist, targeted_schema, unknown, validate_assessment,
 )
 from proofcv.workflow.provider import ProviderError
 from proofcv.workflow.state import Investigation, WorkflowError
@@ -55,16 +55,25 @@ STOP_REASONS = {
     "invalid_model_action": "The model returned an invalid evidence action.",
     "routing_mismatch": "OpenRouter returned a different model. Test the configured model again.",
     "access": "The model provider denied access to this request.",
+    "paid_budget": "The next request would exceed the approved synthetic test allowance.",
+    "output_limit": "The model reached the output-token limit.",
+    "incomplete_output": "The provider returned an incomplete response.",
+    "invalid_schema": "The provider rejected the strict response or tool schema.",
+    "invalid_request": "The provider rejected the configured Responses API request.",
+    "refusal": "The provider declined to complete the requested response.",
+    "quota": "The OpenAI project has insufficient quota for this request.",
     "interrupted": "This criterion was saved before its investigation finished.",
 }
 RECOVERABLE = {"timeout", "connection", "rate_limit", "transport_unavailable", "wall_time_limit",
                "invalid_assessment", "invalid_model_action", "invalid_output", "model_unavailable", "model_budget",
-               "routing_mismatch", "access", "authentication", "unqualified"}
+               "routing_mismatch", "access", "authentication", "unqualified", "paid_budget", "output_limit",
+               "incomplete_output", "invalid_schema", "invalid_request", "refusal", "quota"}
 
 
 def investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress, started):
     settings = provider.settings
     demo = settings.provider == "demo"
+    native = not demo and settings.is_official_openai
     allowed = {item["function"]["name"] for item in schemas}
 
     def current(state):
@@ -78,17 +87,20 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
                  for key, spans in seen.items() if spans]
         return {"messages": model_messages(group, hits, provider, incomplete), "seen": seen,
                 "queries": {key: [] for key in seen}, "attempts": 0, "findings": {}, "reply": None,
-                "corrected": False, "stop_reason": "", "trace": [*state["trace"], *trace]}
+                "corrected": False, "observed_tool": False, "stop_reason": "", "trace": [*state["trace"], *trace]}
 
     def correct(state, reason):
         if demo or state["corrected"]:
             return {"stop_reason": reason}
         keys = [row.requirement_id for row in current(state)]
+        contract = ("After a successful tool observation, return native structured findings with exact item and "
+                    "alternative numbers or request a useful follow-up tool." if native else
+                    "For finish_assessment use the criterion item numbers and provide findings in input label order.")
         return {"corrected": True, "reply": None, "stop_reason": "",
                 "messages": [*state["messages"], HumanMessage(content=(
-                    f"The previous action was invalid ({reason}). Return exactly one tool call with a valid ID. "
-                    f"For evidence tools, use the criterion IDs {keys}. For finish_assessment use the criterion item "
-                    "numbers and provide findings in input label order, citing only observed evidence IDs."
+                    f"The previous response was invalid ({reason}). For an evidence action, return exactly one "
+                    f"tool call with a valid call ID and use the criterion IDs {keys}. {contract} "
+                    "Cite only observed evidence IDs."
                 ))],
                 "trace": [*state["trace"], {"requirement_id": keys[0], "requirement_ids": keys, "correction": reason}]}
 
@@ -96,6 +108,11 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
         group = current(state)
         if demo:
             raw = {group[0].requirement_id: args}
+        elif native:
+            try:
+                raw = native_assessment(args, group)
+            except ValueError:
+                return {"stop_reason": "invalid_assessment"}
         else:
             try:
                 assessment = BatchAssessment.model_validate(args)
@@ -132,13 +149,15 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
         if demo:
             reply = demo_turn(state, group[0], incomplete)
         else:
-            observed_tool = any(event.get("action") and not event.get("error") for event in state["trace"])
-            tools = [targeted_schema(tool, group) for tool in schemas]
-            if observed_tool:
+            tools = [targeted_schema(tool, group, strict=native) for tool in schemas]
+            options = {}
+            if native:
+                options = {"assessment": AssessmentWire, "observed": state["observed_tool"]}
+            elif any(event.get("action") and not event.get("error") for event in state["trace"]):
                 tools.append(finish_schema())
             try:
                 async with asyncio.timeout_at(deadline):
-                    reply = await provider.turn(tools, state["messages"])
+                    reply = await provider.turn(tools, state["messages"], **options)
             except ProviderError as exc:
                 if exc.code == "invalid_output":
                     return correct(state, exc.code)
@@ -146,13 +165,22 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
             except TimeoutError:
                 return {"stop_reason": "wall_time_limit", "halt": "wall_time_limit"}
         calls = reply.tool_calls
+        if native:
+            parsed = reply.additional_kwargs.get("parsed")
+            if reply.invalid_tool_calls or (parsed is not None and calls):
+                return correct(state, "invalid_model_action")
+            if parsed is not None:
+                if not state["observed_tool"]:
+                    return correct(state, "invalid_model_action")
+                result = finish(state, parsed)
+                return correct(state, "invalid_assessment") if result["stop_reason"] == "invalid_assessment" else result
         if (len(calls) != 1 or not isinstance(calls[0].get("id"), str)
                 or not re.fullmatch(r"[\w.:-]{1,200}", calls[0]["id"])
                 or not isinstance(calls[0].get("args"), dict)):
             return correct(state, "invalid_model_action")
         action = calls[0]
         if action["name"] == "finish_assessment":
-            if not demo and not observed_tool:
+            if not demo and (native or not any(tool["function"]["name"] == "finish_assessment" for tool in tools)):
                 return correct(state, "invalid_model_action")
             result = finish(state, action["args"])
             return correct(state, "invalid_assessment") if result["stop_reason"] == "invalid_assessment" else result
@@ -164,6 +192,10 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
         reply = state["reply"]
         tool = reply.tool_calls[0]
         name, args = tool["name"], dict(tool["args"])
+        if native:
+            original = next(schema["function"]["parameters"] for schema in schemas if schema["function"]["name"] == name)
+            required = set(original.get("required", ())) | {"requirement_ids"}
+            args = {key: value for key, value in args.items() if value is not None or key in required}
         group_keys = tuple(row.requirement_id for row in current(state))
         requested = list(group_keys) if demo else args.pop("requirement_ids", None)
         if not isinstance(requested, list) or not requested or any(
@@ -194,6 +226,7 @@ def investigation_graph(store, run, provider, session, schemas, deadline, incomp
                 queries[key] = [*queries[key], provider.clean(query)[:200]]
         event.update(span_ids=returned, error=failure, seconds=round(monotonic() - started_tool, 3))
         return {"attempts": state["attempts"] + 1, "seen": seen, "queries": queries,
+                "observed_tool": state["observed_tool"] or not failure,
                 "messages": [*state["messages"], reply, ToolMessage(content=clean_result(rows, provider),
                                                                    tool_call_id=tool["id"])],
                 "trace": [*state["trace"], event]}
@@ -238,9 +271,9 @@ def result_run(run, provider, matches, trace, pending, started):
     settings = provider.settings
     previous = run.usage.get("investigation", {})
     usage = provider.usage()
-    for key in ("model_calls", "input_tokens", "output_tokens", "model_seconds"):
-        if usage[key] is not None:
-            usage[key] += previous.get(key) or 0
+    for key in ("model_calls", "input_tokens", "output_tokens", "model_seconds", "reasoning_tokens", "metered_calls", "cost"):
+        if usage.get(key) is not None or previous.get(key) is not None:
+            usage[key] = (usage.get(key) or 0) + (previous.get(key) or 0)
     usage["actual_models"] = sorted(set(usage["actual_models"]) | set(previous.get("actual_models", ())))
     usage["seconds"] = round((previous.get("seconds") or 0) + monotonic() - started, 3)
     usage["tool_calls"] = sum("action" in item for item in trace)
