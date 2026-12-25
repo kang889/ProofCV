@@ -1,6 +1,6 @@
 # ProofCV progress
 
-The MVP runs locally. The synthetic browser and comparison runs completed. R7 offline passed; live-scale validation, independent label review and real PDF layout validation remain release gates. Current approved scope: [R8 final reliability](docs/R8_FINAL_RELIABILITY.md), implementation pending.
+The MVP runs locally. The synthetic browser and comparison runs completed. R7 offline passed; live-scale validation, independent label review and real PDF layout validation remain release gates. Current approved scope: [R9 simplified resume grader](docs/R9_RESUME_GRADER.md), implementation pending; R8 offline implementation and failed live-scale attempts are historical.
 
 ## Phase gates
 
@@ -343,3 +343,15 @@ The paid final-completion run is **deferred (R8 live gate not fully passed)**: t
 uv run --locked python -m proofcv.live_check --stage r8 --allow-paid --max-usd 0.10
 ```
 All other R8 behaviour (24-criterion completion, truthful pending, numeric literals, complete multi-entry draft, scoring/coverage, persistent cumulative cap) is proven on the production path offline and the live evidence invariants held in the two real runs.
+
+
+## R9 — approved architecture and rubric UI simplification (2026-12-26)
+
+**Status: docs updated; runtime not yet implemented.** Owner approved simplified resume-only evaluation and rubric-first results after the previous UI and agentic investigation proved too complex. Baseline [9dbae69](https://github.com/kang889/ProofCV/commit/9dbae69c54b39a40e33bc7d280a59d60732bc1fb) inspected: prior live attempts stopped after 24 calls with four pending; current `review_view` repeats expanded line claims, existing `evidence_workspace` has selectable table without earned points, `score` is deterministic aggregate. See [R9 contract](docs/R9_RESUME_GRADER.md) and [Kiro prompt](docs/R9_KIRO_PROMPT.md). Keep historical R8 results as recorded; do not rerun old gates. No new paid allowance, no paid calls or runtime tests during documentation. The prior R8 reserved amount and remainder are historical, not fresh authorization.
+
+- [ ] R9.1: one-click resume plus posting intake and fixed automatic grading workflow with saved inputs, no MCP or legacy drafting.
+- [ ] R9.2: source-bound complete rubric and independently assessed resume-only grades over bounded structured batches; strict ID/source/version validation, explicit pending.
+- [ ] R9.3: shared deterministic score and per-row earned/max, explicit eligibility and unscored criteria, truthful pending.
+- [ ] R9.4: one clear Results page: overall score, full-width rubric table, one selected evidence detail; targeted offline tests/visual check and measured model attempts (stubs not live).
+
+Docs-only path/link/consistency checks. Real live validation for the new workflow remains unverified and requires separate owner-approved spend. Do not claim R9 implemented or published; no changes to application code.
