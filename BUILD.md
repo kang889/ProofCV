@@ -1,6 +1,6 @@
 # ProofCV — implementation contract (v0.2 direction)
 
-Status: approved direction. Baseline v0.1 implementation and real results are recorded in [PROGRESS.md](PROGRESS.md); R1–R3 intake and R4 extraction/recovery are implemented; the remaining live-model gate is addressed by the owner-approved [R5 official provider migration](docs/LIVE_PROVIDER_MIGRATION.md). This document remains the source of truth for core evidence, agentic behavior, scoring, verification and export. All performance and evaluation targets below are proposed gates, not achieved results. Decisions are based on the linked primary documentation, research, and working open-source references. Project-specific choices (weights, limits, theme, thresholds) are explicit hypotheses to validate, not externally established hiring rules.
+Status: approved direction. Baseline v0.1 implementation and real results are recorded in [PROGRESS.md](PROGRESS.md); R1–R3 intake and R4 extraction/recovery are implemented; R5 official-provider migration now has a passing minimal and two passing small live runs, while the 17-criterion scale gate remains pending. The owner has approved R6 [frontend redesign](docs/UX.md#r6--evidence-investigation-workspace-approved-pending) and [downloadable agent/skill distribution](docs/DISTRIBUTION.md). This document remains the source of truth for core evidence, agentic behavior, scoring, verification and export. All performance and evaluation targets below are proposed gates, not achieved results. Decisions are based on the linked primary documentation, research, and working open-source references. Project-specific choices (weights, limits, theme, thresholds) are explicit hypotheses to validate, not externally established hiring rules.
 
 ## 1. Product and scope
 
@@ -54,6 +54,8 @@ Avoid an unnecessary multi-agent swarm, custom vector database, FastAPI+React fr
 ProofCV/
   AGENTS.md  BUILD.md  README.md  PROGRESS.md
   docs/UX.md  docs/EVALUATION.md  docs/AGENT_TOOLS.md
+  docs/DISTRIBUTION.md    # approved R6 download/skill release plan
+  skills/proofcv/SKILL.md # proposed R6 canonical end-user portable skill
   docs/INTAKE_AGENT_UPGRADE.md  # approved R1–R3 implementation contract
   pyproject.toml  uv.lock  .env.example  .gitignore
   .streamlit/config.toml
@@ -239,7 +241,7 @@ All R1–R3 implementation specifics, references, limits, and testing criteria: 
 
 Follow [LIVE_AGENT_RECOVERY.md](docs/LIVE_AGENT_RECOVERY.md) for extraction/recovery and safety. The official provider acceptance path in R5 supersedes R4.2/free-only tests. Do not mark R4 done if live provider is blocked.
 
-### R5 — immediate live recovery (approved; pending)
+### R5 — official live recovery (small-case passes; scale pending)
 
 | Phase | Deliverable | Acceptance gate |
 |---|---|---|
@@ -247,7 +249,24 @@ Follow [LIVE_AGENT_RECOVERY.md](docs/LIVE_AGENT_RECOVERY.md) for extraction/reco
 | R5.2 | Native strict structured assessment + independent verifier; preserve actual adaptive model-led tools | Valid individual findings; unsupported inflated claim rejected; keep provenance and score invariants |
 | R5.3 | Existing real live CLI/test harness extended to direct provider | Two-criterion production smoke, nonempty verified draft, user approval/DOCX and PDF when available; then 17-criterion scale case with measured usage |
 
-Follow [LIVE_PROVIDER_MIGRATION.md](docs/LIVE_PROVIDER_MIGRATION.md) for exact code, upstream references and test steps. No speculative UI or extraction changes. Explicit owner opt-in for paid synthetic requests; live gate remains pending if real execution cannot be demonstrated.
+Follow [LIVE_PROVIDER_MIGRATION.md](docs/LIVE_PROVIDER_MIGRATION.md) for exact code, upstream references and test steps. No speculative UI/extraction changes within R5; separately approved R6 is UI/distribution only. Explicit owner opt-in for paid synthetic requests; live gate remains pending if real execution cannot be demonstrated.
+
+
+### R6 — evidence workspace and downloadable distribution (owner-approved; pending)
+
+Baseline: [e5ab8eb](https://github.com/kang889/ProofCV/commit/e5ab8ebbe7398f7b10d7c9aef28a9a846de4ac0c). R5 minimal and two complete live synthetic runs passed; 17-criterion default-budget scale remains pending. R6 is independently scoped UX and distribution; do not restart R1–R5, make paid calls for UI testing, change the model or weaken budgets/qualification/approval. Implement in this order, using referenced existing source and native APIs, not a new framework:
+
+| Phase | Deliverable | Acceptance gate / detailed contract |
+|---|---|---|
+| R6.0 | Reference and baseline screenshots, UI skills design preflight, exact installed version/API | Actual source-backed decisions, synthetic 100% zoom desktop/mobile captures; [UX ledger](docs/UX.md#r60--baseline-and-design-reference-ledger) |
+| R6.1 | Constrained workspace, model settings sidebar, two-pane input and reusable evidence library | Correct local import/reuse/error paths; actual qualification/consent and no stale state; [UX implementation](docs/UX.md#r61--shell-and-intake-u1-u2-u6-u7) |
+| R6.2 | Selectable compact requirements and exact adjacent evidence inspector, real agent activity | Stable selection and pinned citations; transparent partial scores; same tool/score/retry gates; [UX implementation](docs/UX.md#r62--requirements--evidence-workspace-u1-u3-u4-u6-u7) |
+| R6.3–R6.4 | Document-style preview, claim inspector, real approval/export; targeted visual and behavior regression | Three screens readable at normal zoom and narrow viewport; rejected edits still blocked; actual DOCX/PDF fallback; [UX implementation](docs/UX.md#r63--resume-review-and-export-u3-u5-u6-u7) |
+| R6.5 | Downloadable real agent: tagged source archive and locked local run, no-key synthetic demo + BYOK live | Fresh extract/run, no shared credentials/billing, retains true LangGraph/MCP; [distribution contract](docs/DISTRIBUTION.md#3-r65--runnable-local-agent-package) |
+| R6.6 | Canonical portable end-user Agent Skill and identical standalone Markdown | Standard skill format and synthetic guided-mode checks, no runtime-equivalence claim; [skill contract](docs/DISTRIBUTION.md#4-r66--build-the-user-facing-skill-and-single-markdown-guide) |
+| R6.7 | Clean release assets, source/skill version parity, README routes | Archive inspection and clean smoke, owner-approved license and publication, honest live scope; [release contract](docs/DISTRIBUTION.md#5-r67--release-assets-and-verification-d1-d2-d7d9) |
+
+Detailed authoritative implementation and source ledger: [UX.md](docs/UX.md) (U1–U7: Resume Matcher, Open Notebook, Reactive Resume, AI Elements, versioned Streamlit and accessibility), [DISTRIBUTION.md](docs/DISTRIBUTION.md) (D1–D9: uv, GitHub releases, Agent Skills standard and host-specific setup, existing score/verification, privacy/licensing), [EVALUATION.md](docs/EVALUATION.md). Existing developer `proofcv-verification` skills continue to guide coding; proposed `skills/proofcv/SKILL.md` is for end users and must not be confused with them. The downloadable local app is the actual agent. The MD/skill is a guided workflow using the user's own host, with lesser guarantees and no separate ProofCV key in guided mode. No cloud SaaS, PyPI or custom agent server, new model, runtime framework, unapproved licensing/release, or hardcoded key. R6 changes only code required by the UX/distribution contracts and uses upstream APIs/reference implementations with verified licenses instead of hand-rolled substitutes.
 
 ### Demo story
 Use a synthetic candidate and job with Python OR C++, PyTorch, agentic capability, one unsupported result and one team contribution; show search trace, requirement table, a claim rejected for exaggeration, approved revised resume, evidence export. Optional real owner-run local trial on selected repos, never publish private documents or exact private user details. See actual public examples of benchmark caveats in [TradeStress results](https://github.com/kang889/TradeStress/blob/main/docs/results/README.md) and project split in [LANTERN team plan](https://github.com/kang889/HackRift_26/blob/main/TEAM_PLAN.md); use only selected, publicly available evidence as references, not as proof of any individual's contribution.
