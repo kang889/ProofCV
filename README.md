@@ -21,11 +21,38 @@ Install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/
 
 ## Download and usage options
 
-The source is currently downloadable from GitHub using **Code → Download ZIP** (or clone the repository). Extract it, open a terminal in the source root, and follow the locked local run instructions above. This is the actual LangGraph/MCP application. Its synthetic demo needs no API key; genuine live mode requires a user's own configured provider credentials and explicit paid consent. Do not share a key or candidate files in GitHub.
+ProofCV ships as one product with three entry points. Only the first runs the actual application; the other two are guided modes that use your own host or chat model and make no claim of ProofCV's verified runtime, independent verifier or verified export.
 
-**Planned R6 downloads (not released yet):** a tested tagged agent ZIP, a portable `proofcv-skill.zip` for supported Agent Skills clients (Codex, Kiro, Claude where available), and the identical `ProofCV-guided.md` for attachment/paste in a chat model. Guided mode uses the host's model and available tools; it needs no separate ProofCV key but host usage limits/costs apply. Guided output is not ProofCV's independently verified runtime/export. See the [download and skill implementation plan](docs/DISTRIBUTION.md), including license/publication gate; direct release asset links will be added only when tested and published.
+### Run the local agent
 
-The [R6 UI redesign](docs/UX.md#r6--evidence-investigation-workspace-approved-pending) is approved but not implemented as of this documentation update. R5 minimal and two-criterion small live cases passed; the 17-criterion scale gate remains pending. See [measured results](PROGRESS.md#r5-paid-synthetic-validation).
+This is the actual LangGraph/MCP application. Download the source from GitHub using **Code → Download ZIP**, or clone the repository, then extract it and open a terminal in the source root. Use Python 3.13 and uv, following the locked flow from [Run locally](#run-locally-actual-agent) above:
+
+```powershell
+uv sync --locked --python 3.13
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+uv run --locked python -m proofcv
+uv run --locked streamlit run src/proofcv/ui/app.py --server.address 127.0.0.1
+```
+
+Open [ProofCV on localhost](http://127.0.0.1:8501) and select **Load synthetic example** for the no-key demo. The demo uses local heuristics and sends no paid request. Genuine live mode uses your own configured OpenAI provider credentials and explicit paid consent, per [Official OpenAI live mode](#official-openai-live-mode); you pay your provider. Never put a key or candidate files in chat, source files, screenshots or GitHub.
+
+### Use the guided skill
+
+The portable `skills/proofcv/` directory (canonical file [`skills/proofcv/SKILL.md`](skills/proofcv/SKILL.md)) gives a supported Agent Skills host the same evidence-first method using **your host's model and authorised files/tools**. It needs no separate ProofCV key, but your host subscription, model credits, limits and tool permissions still apply.
+
+- **Codex:** copy the `proofcv/` folder into `.agents/skills/proofcv/` (workspace) or `~/.agents/skills/proofcv/`, then invoke it by name.
+- **Kiro:** copy the folder into `.kiro/skills/proofcv/` (Kiro CLI 3.7.1+ also reads `.agents/skills/`), then ask Kiro to use ProofCV.
+- **Claude:** on a supported plan, upload the skill ZIP via **Customize → Skills**.
+
+Guided mode is an instruction-only guided assessment. It is not the tested local graph, the real ProofCV MCP, the independent verifier, the deterministic runtime score, or the verified DOCX/PDF export.
+
+### Use with a chat model
+
+Attach or paste the identical `ProofCV-guided.md` (byte-for-byte the canonical [`SKILL.md`](skills/proofcv/SKILL.md)) into any compatible chat model with your resume, the job posting and selected evidence, then say: *"Use the ProofCV guided workflow to assess this job against my evidence; ask before drafting."* This uses your existing model access and needs no ProofCV key. There is no promise of source access, a local executable, a persistent store, a guaranteed structured result, a verified DOCX/PDF, or identical results across models.
+
+**Release assets are not published yet.** Tested, tagged `proofcv-agent.zip`, `proofcv-skill.zip` and `ProofCV-guided.md` will be attached to a GitHub release only after owner-approved verification and license selection. Until then, use **Code → Download ZIP** for the agent and the in-repo [`skills/proofcv/`](skills/proofcv/) folder for the guided modes. See the [download and skill implementation plan](docs/DISTRIBUTION.md), including the license/publication gate.
+
+The [R6 UI redesign](docs/UX.md#r6--evidence-investigation-workspace-approved-pending) is implemented: a sidebar model panel, a two-column Inputs screen, a selectable requirements grid with an adjacent evidence inspector and real agent-activity, and a resume preview beside claim review. R5 minimal and two-criterion small live cases passed; the 17-criterion scale gate remains pending. See [measured results](PROGRESS.md).
 
 ## Workflow
 

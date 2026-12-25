@@ -1,13 +1,12 @@
 import asyncio
-from dataclasses import replace
 
 import streamlit as st
 
 from proofcv.evidence.index import authorized_sources, read_span
 from proofcv.export.audit import export
 from proofcv.export.docx import sections
-from proofcv.schemas import Category, Criterion, Profile, SourceType, Status, Verdict, digest
-from proofcv.ui.provider import application_provider, model_status, provider_problem, qualification
+from proofcv.schemas import Category, Criterion, SourceType, Status, Verdict, digest
+from proofcv.ui.provider import application_provider, provider_problem, qualification
 from proofcv.workflow.drafting import attest, generate, revise
 from proofcv.workflow.graph import investigate
 from proofcv.workflow.requirements import normalize
@@ -225,7 +224,6 @@ def analyse_view(store, settings, profile, current):
             go("Inputs")
         return
     run, posting, draft = current
-    model_status(settings, "requirements")
     source = next((source for source in authorized_sources(store, run.run_id)
                    if source.source_type == SourceType.JOB), None)
     with st.expander("Review the job posting", expanded=not run.requirements):
@@ -269,45 +267,108 @@ def analyse_view(store, settings, profile, current):
         requirements_form(store, settings, profile, run, posting)
     if not run.matches and not run.pending_requirements:
         return
+    evidence_workspace(store, settings, profile, run, posting, draft)
+
+
+def row_status(match):
+    return "Conflict" if match.ownership == "conflict" else match.status.value.replace("_", " ").capitalize()
+
+
+def inspector(store, run, requirement, match):
+    st.markdown(f"**{requirement.label}**")
+    st.text(requirement.excerpt)
+    st.caption(f"{requirement.category.value.replace('_', ' ').capitalize()} · Weight {weight(requirement)}"
+               + (f" · Minimum {requirement.minimum}" if requirement.minimum else ""))
+    if requirement.operator != "single" and requirement.alternatives:
+        st.caption(f"{requirement.operator} group · " + " | ".join(requirement.alternatives))
+    if match is None:
+        st.info("This criterion has not been assessed yet.")
+        return
+    st.text(f"Status · {row_status(match)}")
+    st.text(f"{match.rationale} Ownership: {match.ownership.value.replace('_', ' ')}.")
+    if match.gap:
+        st.caption(f"Gap · {match.gap}")
+    if len(match.alternatives) > 1:
+        for label, item in match.alternatives.items():
+            st.caption(f"{label} · {item.status.value.replace('_', ' ').capitalize()}")
+    evidence_box(store, run, list(match.span_ids))
+
+
+def agent_activity(store, settings, run, draft):
+    assessed = len(run.matches)
+    total = len(run.requirements)
+    pending = len(run.pending_requirements)
+    done = assessed - pending
+    with st.status("Investigation complete" if not pending else f"Investigation partial · {done} of {total} assessed",
+                   state="complete" if not pending else "error", expanded=False):
+        if total:
+            st.progress(min(done / total, 1.0) if total else 0.0)
+        usage = run.usage.get("investigation", {})
+        tool_calls = usage.get("tool_calls")
+        models = ", ".join(usage.get("actual_models", ())) or run.model
+        st.caption(f"Model · {models}" + (f" · {tool_calls} evidence tool calls" if tool_calls is not None else ""))
+        if run.trace:
+            labels = {row.requirement_id: row.label for row in run.requirements}
+            with st.expander("Investigation trace"):
+                for event in run.trace:
+                    detail = (event.get("action") or event.get("stop") or event.get("correction")
+                              or ("local shortlist" if event.get("shortlist") else "step"))
+                    scope = ", ".join(labels[key] for key in event.get("requirement_ids", [event.get("requirement_id")])
+                                      if key in labels)
+                    spans = event.get("span_ids")
+                    seconds = event.get("seconds")
+                    suffix = []
+                    if spans is not None:
+                        suffix.append(f"{len(spans)} spans")
+                    if event.get("error"):
+                        suffix.append(f"error: {event['error'].replace('_', ' ')}")
+                    if seconds is not None:
+                        suffix.append(f"{seconds:g}s")
+                    st.text(f"{scope} · {detail.replace('_', ' ')}"
+                            + (f" ({', '.join(suffix)})" if suffix else ""))
+                    if query := event.get("query"):
+                        st.caption(query)
+
+
+def evidence_workspace(store, settings, profile, run, posting, draft):
     st.subheader("Evidence and gaps")
-    print_fit(score_run(store, run, draft))
+    scores = score_run(store, run, draft)
+    pending = len(run.pending_requirements)
+    if pending:
+        done = len(run.matches) - pending
+        st.caption(f"Partial assessment · {done} of {len(run.requirements)} criteria assessed. "
+                   "The score below covers assessed criteria only.")
+    print_fit(scores)
+    agent_activity(store, settings, run, draft)
+
     by_id = {item.requirement_id: item for item in run.matches}
-    status_filter = st.selectbox("Filter by status", ["All", "Direct", "Transferable", "Not found", "Unknown", "Conflict"])
-    visible = []
-    table = []
+    status_filter = st.selectbox("Filter by status",
+                                 ["All", "Direct", "Transferable", "Not found", "Unknown", "Conflict"])
+    visible, table = [], []
     for row in run.requirements:
         match = by_id.get(row.requirement_id)
         if match is None:
             continue
-        status = "Conflict" if match.ownership == "conflict" else match.status.value.replace("_", " ").capitalize()
+        status = row_status(match)
         if status_filter == "All" or status == status_filter:
             visible.append(row)
             table.append({"Requirement": row.label, "Status": status, "Weight": weight(row),
-                          "Evidence": len(match.span_ids), "Gap": match.gap})
-    if table:
-        st.dataframe(table, width="stretch", hide_index=True)
-        chosen = st.selectbox("Inspect a requirement", visible, format_func=lambda row: row.label)
-        match = by_id[chosen.requirement_id]
-        st.text(chosen.excerpt)
-        st.text(f"{chosen.category.value.replace('_', ' ').capitalize()} · Weight {weight(chosen)}")
-        if chosen.minimum:
-            st.text(f"Explicit minimum · {chosen.minimum}")
-        st.text(f"{match.rationale} Ownership: {match.ownership.value.replace('_', ' ')}.")
-        if len(match.alternatives) > 1:
-            for label, item in match.alternatives.items():
-                st.text(f"{label} · {item.status.value.replace('_', ' ').capitalize()}")
-        evidence_box(store, run, list(match.span_ids))
-    else:
+                          "Cited": len(match.span_ids)})
+    if not table:
         st.info("No requirements have this status.")
-    with st.expander("Investigation trace"):
-        labels = {row.requirement_id: row.label for row in run.requirements}
-        for event in run.trace:
-            detail = event.get("action") or event.get("stop") or event.get("correction") or "local shortlist"
-            scope = ", ".join(labels[key] for key in event.get("requirement_ids", [event["requirement_id"]])
-                              if key in labels)
-            st.text(f"{scope} · {detail.replace('_', ' ')}")
-            if query := event.get("query"):
-                st.text(query)
+    else:
+        grid, panel = st.columns([3, 2], gap="large")
+        with grid:
+            # Native single-row selection; map the returned position into the filtered list (not the label).
+            event = st.dataframe(table, width="stretch", hide_index=True, on_select="rerun",
+                                 selection_mode="single-row",
+                                 key=f"grid-{run.run_id}-{status_filter}")
+            rows = event.get("selection", {}).get("rows", []) if hasattr(event, "get") else []
+            index = rows[0] if rows and rows[0] < len(visible) else 0
+        with panel:
+            chosen = visible[index]
+            inspector(store, run, chosen, by_id.get(chosen.requirement_id))
+
     provider = application_provider(settings, profile)
     problem = provider_problem(provider, run)
     if problem and (run.pending_requirements or not draft):
@@ -376,7 +437,7 @@ def review_view(store, settings, candidate, current):
         st.write(f"Same {scores.denominator} weighted points and job requirements as candidate fit.")
     else:
         st.caption("Resume coverage is not applicable for these requirements.")
-    preview, evidence = st.columns([1, 1], gap="large")
+    preview, evidence = st.columns([5, 4], gap="large")
     with preview:
         view = st.radio("Resume preview", ["Proposed", "Original"], horizontal=True)
         if view == "Original":

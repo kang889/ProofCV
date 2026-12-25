@@ -6,6 +6,7 @@ from proofcv.config import load_settings
 from proofcv.ingest.intake import load_intake
 from proofcv.storage import Storage
 from proofcv.ui.intake import inputs_view
+from proofcv.ui.provider import model_status, status_label
 from proofcv.ui.views import analyse_view, review_view
 
 STAGES = ("Inputs", "Requirements & evidence", "Review & export")
@@ -37,20 +38,30 @@ def main():
     elif st.session_state.get("stage") not in STAGES:
         st.session_state["stage"] = STAGES[0]
 
-    st.title("ProofCV")
+    header = st.columns([3, 2], gap="small", vertical_alignment="center")
+    with header[0]:
+        st.title("ProofCV")
+    with header[1]:
+        st.markdown(f"<p style='text-align:right;margin:0;color:#52605D'>Model · {status_label(settings)}</p>",
+                    unsafe_allow_html=True)
+    # Centralize the live-model test block once per rerun in the sidebar (R6.1).
+    with st.sidebar:
+        st.subheader("Model")
+        if settings.provider == "demo":
+            st.caption("Synthetic demo mode. Extraction and verification use a local stub.")
+        else:
+            st.caption("Selected evidence excerpts may be sent to your configured model provider.")
+            if settings.provider_error:
+                st.warning(settings.provider_error)
+            model_status(settings, "workspace")
     stage = st.radio("Workflow step", STAGES, key="stage", horizontal=True, label_visibility="collapsed")
-    if settings.provider == "demo":
-        st.write("Synthetic demo mode. Extraction and verification use a local stub.")
-    else:
-        st.write("Selected evidence excerpts may be sent to your configured model provider.")
-        if settings.provider_error:
-            st.warning(settings.provider_error)
-    if stage == STAGES[0]:
-        inputs_view(store, settings, draft)
-    elif stage == STAGES[1]:
-        analyse_view(store, settings, candidate, current)
-    else:
-        review_view(store, settings, candidate, current)
+    with st.container(width=1200):
+        if stage == STAGES[0]:
+            inputs_view(store, settings, draft)
+        elif stage == STAGES[1]:
+            analyse_view(store, settings, candidate, current)
+        else:
+            review_view(store, settings, candidate, current)
 
 
 if __name__ == "__main__":

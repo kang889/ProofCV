@@ -8,7 +8,6 @@ from proofcv.ingest.intake import (
 from proofcv.ingest.web import safe_url
 from proofcv.schemas import IntakeDraft
 from proofcv.ui.views import go
-from proofcv.ui.provider import model_status
 from proofcv.workflow.service import demo_run, start_run
 from proofcv.workflow.state import WorkflowError
 
@@ -117,7 +116,6 @@ def source_list(store, settings, draft):
 
 def inputs_view(store, settings, draft):
     st.header("Inputs")
-    model_status(settings, "inputs")
     if settings.provider == "demo" and not draft.master and not draft.evidence:
         if st.button("Load synthetic example"):
             result, _ = asyncio.run(demo_run(store, settings))
@@ -128,39 +126,49 @@ def inputs_view(store, settings, draft):
             st.session_state["show_saved_run"] = True
             go("Requirements & evidence")
 
-    st.subheader("Master resume")
-    if draft.master:
-        show_item(draft.master)
-    master_key = "master-resume-text"
-    with st.expander("Replace master resume" if draft.master else "Add master resume", expanded=not bool(draft.master)):
-        master_method = st.radio("Resume input", ["Upload file", "Paste text"], horizontal=True)
-        master_file = st.file_uploader("Upload master resume", RESUME_TYPES) if master_method == "Upload file" else None
-        master_text = st.text_area("Master resume text", value=draft.resume_input, max_chars=100_000, key=master_key,
-                                   on_change=remember, args=(store, "resume_input", master_key)) if master_method == "Paste text" else ""
-        import_master = st.button("Import master resume")
-        if draft.master and st.button("Remove saved master resume"):
-            store.save_intake(remove(draft, draft.master))
-            st.rerun()
+    left, right = st.columns([5, 5], gap="large")
+    with left:
+        st.subheader("Master resume")
+        if draft.master:
+            show_item(draft.master)
+        master_key = "master-resume-text"
+        with st.expander("Replace master resume" if draft.master else "Add master resume",
+                         expanded=not bool(draft.master)):
+            master_method = st.radio("Resume input", ["Upload file", "Paste text"], horizontal=True)
+            master_file = (st.file_uploader("Upload master resume", RESUME_TYPES)
+                           if master_method == "Upload file" else None)
+            master_text = st.text_area("Master resume text", value=draft.resume_input, max_chars=100_000,
+                                       key=master_key, on_change=remember,
+                                       args=(store, "resume_input", master_key)) if master_method == "Paste text" else ""
+            import_master = st.button("Import master resume")
+            if draft.master and st.button("Remove saved master resume"):
+                store.save_intake(remove(draft, draft.master))
+                st.rerun()
+        draft = optional_inputs(store, settings, draft)
+        source_list(store, settings, draft)
 
-    st.subheader("Job posting")
-    if draft.job:
-        show_item(draft.job)
-        if st.button("Remove imported job"):
-            store.save_intake(remove(draft, draft.job))
-            st.rerun()
-    job_method = st.radio("Job input", ["Paste text or URL", "Upload file"], horizontal=True)
-    job_key = "new-job-input"
-    job_file = st.file_uploader("Upload job posting", RESUME_TYPES) if job_method == "Upload file" else None
-    typed = st.text_area("Job description or public URL", value=draft.job_input, key=job_key,
-                         help="Paste a public link or up to 20,000 characters of posting text.",
-                         on_change=remember, args=(store, "job_input", job_key)) if job_method == "Paste text or URL" else ""
-    with st.expander("Posting reference"):
-        locator = st.text_input("Original posting URL (optional)", help="Use this with pasted or uploaded posting text.")
-    review_needed = draft.job and draft.job.status == "needs_review"
-    revised = st.text_area("Review imported job text", value=draft.job.preview,
-                           key=f"job-preview-{draft.job.item_id}") if review_needed else ""
-    import_job = st.button("Import job posting")
-    draft = optional_inputs(store, settings, draft)
+    with right:
+        st.subheader("Job posting")
+        if draft.job:
+            show_item(draft.job)
+            if st.button("Remove imported job"):
+                store.save_intake(remove(draft, draft.job))
+                st.rerun()
+        job_method = st.radio("Job input", ["Paste text or URL", "Upload file"], horizontal=True)
+        job_key = "new-job-input"
+        job_file = st.file_uploader("Upload job posting", RESUME_TYPES) if job_method == "Upload file" else None
+        typed = st.text_area("Job description or public URL", value=draft.job_input, key=job_key, height=220,
+                             help="Paste a public link or up to 20,000 characters of posting text.",
+                             on_change=remember,
+                             args=(store, "job_input", job_key)) if job_method == "Paste text or URL" else ""
+        with st.expander("Posting reference"):
+            locator = st.text_input("Original posting URL (optional)",
+                                    help="Use this with pasted or uploaded posting text.")
+        review_needed = draft.job and draft.job.status == "needs_review"
+        revised = st.text_area("Review imported job text", value=draft.job.preview,
+                               key=f"job-preview-{draft.job.item_id}") if review_needed else ""
+        import_job = st.button("Import job posting")
+
     start = st.button("Analyse application", type="primary")
     if import_master or import_job or start:
         draft = load_intake(store) if store.intake() else draft
@@ -207,7 +215,6 @@ def inputs_view(store, settings, draft):
                     go("Requirements & evidence")
                 except WorkflowError as exc:
                     st.error(str(exc))
-    source_list(store, settings, draft)
 
 
 def identity_form(store, candidate, profile):

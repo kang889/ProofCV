@@ -3,8 +3,8 @@ import asyncio
 import streamlit as st
 
 from proofcv.live_check import check, fingerprint
+from proofcv.workflow import service
 from proofcv.workflow.provider import PaidBudget
-from proofcv.workflow.service import provider_for
 from proofcv.workflow.state import WorkflowError
 
 
@@ -16,7 +16,8 @@ def qualification():
 
 
 def application_provider(settings, profile):
-    return provider_for(settings, profile, qualification())
+    # Call through the service module so monkeypatching stays effective and bindings never go stale.
+    return service.provider_for(settings, profile, qualification())
 
 
 def provider_problem(provider, run):
@@ -29,6 +30,23 @@ def provider_problem(provider, run):
     return ""
 
 
+# Input: settings | Action: derive the one-word live-model state from qualification/fingerprint rules | Output: label str
+def status_label(settings):
+    if settings.provider != "openai":
+        return "Synthetic demo"
+    current = qualification()
+    if current and current.ready(settings):
+        return "Ready"
+    invalid = settings.is_openrouter and not settings.model.endswith(":free")
+    attempted = bool(current and current.fingerprint == fingerprint(settings) and current.record["code"] != "ready")
+    if settings.provider_error or invalid or attempted:
+        if attempted and current.record["code"] in {"invalid_output", "verification_gate", "incompatible",
+                                                     "invalid_assessment", "invalid_model_action"}:
+            return "Incompatible"
+        return "Unavailable"
+    return "Not tested"
+
+
 def model_status(settings, key):
     if settings.provider != "openai":
         return
@@ -36,14 +54,7 @@ def model_status(settings, key):
     ready = bool(current and current.ready(settings))
     invalid = settings.is_openrouter and not settings.model.endswith(":free")
     attempted = bool(current and current.fingerprint == fingerprint(settings) and current.record["code"] != "ready")
-    status = "Not tested"
-    if ready:
-        status = "Ready"
-    elif settings.provider_error or invalid or attempted:
-        status = "Unavailable"
-        if attempted and current.record["code"] in {"invalid_output", "verification_gate", "incompatible",
-                                                     "invalid_assessment", "invalid_model_action"}:
-            status = "Incompatible"
+    status = status_label(settings)
     with st.expander(f"Live model · {status}"):
         st.text(settings.model or "No model configured")
         paid = settings.is_official_openai
