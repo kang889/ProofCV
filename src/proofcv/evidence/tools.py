@@ -10,6 +10,9 @@ Query = Annotated[str, Field(min_length=1, max_length=200)]
 Identifier = Annotated[str, Field(pattern=r"^[0-9a-f]{24,32}$")]
 Limit = Annotated[int, Field(ge=1, le=8)]
 Line = Annotated[int, Field(ge=1, le=200_000)]
+# R9: page size for the bulk resume evidence tool; kept small so a long resume needs several pages
+# and the client's stable-pagination completeness check is genuinely exercised.
+RESUME_PAGE = 16
 
 
 def source_summary(source: Source) -> dict:
@@ -89,3 +92,27 @@ class EvidenceTools:
                 and (span.evidence_kind == Kind.MEASUREMENT or any(
                     label in span.excerpt.casefold() for label in ("benchmark", "measurement", "workload")
                 ))][:4]
+
+    def get_resume_evidence(self, offset: Annotated[int, Field(ge=0, le=100_000)] = 0) -> dict:
+        """Return one stable page of the selected resume's exact spans for grading (R9, read-only).
+
+        The server, not the model, enforces run and resume-source authorization. Spans are returned
+        in stable document order with exact locators; the response reports the total count so the
+        client can page through a resume with more than the per-response item cap.
+        """
+        from proofcv.evidence.index import source_spans
+        spans = source_spans(self.store, self.run_id, (SourceType.RESUME,))
+        page = spans[offset:offset + RESUME_PAGE]
+        return {"total": len(spans), "offset": offset, "next_offset": offset + len(page),
+                "spans": [span_summary(source, span) for source, span in page]}
+
+    def read_resume_spans(self, span_ids: Annotated[list[Identifier], Field(min_length=1, max_length=8)]) -> list[dict]:
+        """Read up to eight exact resume spans by ID for a justified grading follow-up (R9, read-only)."""
+        results = []
+        for span_id in dict.fromkeys(span_ids):
+            found = read_span(self.store, self.run_id, span_id)
+            if found and found[0].source_type == SourceType.RESUME:
+                results.append(span_summary(*found))
+            else:
+                results.append({"span_id": span_id, "error": "span_unavailable"})
+        return results[:8]

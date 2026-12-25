@@ -303,7 +303,7 @@ class Provider:
         return parsed
 
     async def turn(self, tools: list[dict], conversation: list[BaseMessage], *, assessment=None, observed=False,
-                   finalize=False):
+                   finalize=False, grade=False):
         self.require_ready()
         if self.client is None:
             raise ProviderError("configuration", "The live provider is unavailable.")
@@ -317,6 +317,11 @@ class Provider:
                 choice = "none"
             elif finalize:
                 choice = "required"
+            elif grade:
+                # R9 grade mode: the full validated resume packet is already in the conversation, so
+                # the model may answer directly with the strict schema or choose one scoped follow-up
+                # tool. Never force a tool call and never fabricate an observation to unlock output.
+                choice = "auto"
             else:
                 choice = "auto" if self.settings.is_official_openai and observed else "required"
             reply = await self.invoke(self.client.bind_tools(tools, tool_choice=choice, **options), conversation)

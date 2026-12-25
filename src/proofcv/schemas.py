@@ -230,6 +230,7 @@ class Run(Record):
     budgets: dict = Field(default_factory=dict)
     usage: dict = Field(default_factory=dict)
     status: Literal["extracted", "partial", "investigated", "review", "approved", "exported"] = "extracted"
+    mode: Literal["investigate", "grade"] = "investigate"
     warnings: tuple[str, ...] = ()
     extraction: dict = Field(default_factory=dict)
     pending_requirements: tuple[str, ...] = ()

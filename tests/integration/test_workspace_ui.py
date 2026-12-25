@@ -1,94 +1,83 @@
-import re
-
+"""R9.4 UI (AppTest): the rubric-first Inputs → Results flow renders readably and the demo grade
+journey reaches a Resume match with a selectable rubric table. Playwright CLI is unavailable in
+this environment; this AppTest is the functional UI harness (visual gate recorded in PROGRESS)."""
 from streamlit.testing.v1 import AppTest
 
 from proofcv.config import Settings
+from proofcv.ingest.intake import attach, import_input, load_intake
+from proofcv.schemas import SourceType
+from proofcv.storage import Storage
+
+POSTING = "\n".join([
+    "Requirements",
+    "Required: Python or C++",
+    "Required: SQL and Git",
+    "- Docker",
+    "- Kubernetes",
+    "Preferred qualifications",
+    "- Pytest",
+    "Eligibility: Authorized to work locally",
+])
+RESUME = "\n".join([
+    "Wrote Python scripts for a synthetic inventory project.",
+    "Wrote SQL queries and tracked changes with Git.",
+    "Containerised the app with Docker for local practice.",
+    "Added Pytest cases for the service.",
+])
 
 
-# Input: tmp store dir | Action: run the refactored demo workbench end to end via AppTest | Output: asserts
-def test_demo_workspace_journey(store, monkeypatch):
+def _settings(store, monkeypatch):
     from proofcv import config
-
     settings = Settings(data_dir=store.path.parent, provider="demo", model="synthetic-demo/v1")
     monkeypatch.setattr(config, "load_settings", lambda: settings)
-
-    app = AppTest.from_file("src/proofcv/ui/app.py")
-    app.run(timeout=30)
-    assert not app.exception
-    # Header shows the compact synthetic-demo model status (R6.1).
-    assert any("Synthetic demo" in m.value for m in app.markdown)
-
-    # Load the synthetic example from Inputs; it jumps to the requirements workspace.
-    next(b for b in app.button if b.label == "Load synthetic example").click().run(timeout=30)
-    assert not app.exception
-
-    # Requirements workspace: save then investigate in demo mode.
-    next(b for b in app.button if b.label == "Save reviewed requirements").click().run(timeout=30)
-    assert not app.exception
-    next(b for b in app.button if b.label == "Confirm and investigate in demo mode").click().run(timeout=60)
-    assert not app.exception
-
-    # Evidence workspace renders the selectable grid, fit summary and inspector without a legacy selectbox.
-    assert any("Candidate fit" in w.value for w in app.markdown)
-    assert app.dataframe, "expected a selectable results grid"
-    assert not any(s.label == "Inspect a requirement" for s in app.selectbox)
-
-    # Generate resume and open the review step.
-    next(b for b in app.button if b.label == "Generate resume").click().run(timeout=60)
-    assert not app.exception
-    assert any("Claim evidence" in w.value for w in app.subheader)
+    return settings
 
 
-# Input: tmp store dir | Action: confirm the selectable grid maps selection by position, not label | Output: asserts
-def test_grid_selection_maps_by_index(store, monkeypatch):
-    from proofcv import config
+def _seed_resume(store):
+    # Seed a readable resume into the intake so AppTest need not drive a file_uploader.
+    draft = load_intake(store)
+    item = import_input(store, "master_resume", "file", RESUME.encode(), name="resume.txt")
+    store.save_intake(attach(draft, item))
 
-    settings = Settings(data_dir=store.path.parent, provider="demo", model="synthetic-demo/v1")
-    monkeypatch.setattr(config, "load_settings", lambda: settings)
+
+def test_inputs_page_is_minimal_and_readable(store, monkeypatch):
+    _settings(store, monkeypatch)
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
-    next(b for b in app.button if b.label == "Load synthetic example").click().run(timeout=30)
-    next(b for b in app.button if b.label == "Save reviewed requirements").click().run(timeout=30)
-    next(b for b in app.button if b.label == "Confirm and investigate in demo mode").click().run(timeout=60)
     assert not app.exception
-    # The grid exists and the inspector shows the first criterion by default (no crash on empty selection).
-    assert app.dataframe
-    assert not app.exception
+    assert app.session_state["stage"] == "Inputs"
+    assert any("Resume assessment" in h.value for h in app.header)
+    # The two required inputs and one primary action are present; no legacy workflow controls.
+    assert any("Job posting" in a.label for a in app.text_area)
+    assert any(b.label == "Analyse resume" for b in app.button)
+    assert not any(b.label in {"Load synthetic example", "Generate resume"} for b in app.button)
+    assert app.radio[0].options == ["Inputs", "Results"]
 
 
-# Input: tmp store dir | Action: open a partial investigation like the owner screenshot | Output: R7.4 asserts
-def test_partial_investigation_hides_fit_and_shows_pending(store, monkeypatch):
-    import asyncio
-
-    from proofcv import config
-    from proofcv.ingest.intake import attach, import_input, load_intake
-    from proofcv.schemas import Status
-    from proofcv.workflow.service import start_run
-
-    settings = Settings(data_dir=store.path.parent, provider="demo", model="synthetic-demo/v1")
-    monkeypatch.setattr(config, "load_settings", lambda: settings)
-
-    intake = attach(load_intake(store), import_input(store, "master_resume", "text", "Alex Sample\nUsed Python."))
-    store.save_intake(intake)
-    job = "Required: Python\nRequired: SQL\nRequired: Docker"
-    run = asyncio.run(start_run(store, store.candidate(), job, settings))
-    rows = tuple(row.model_copy(update={"user_reviewed": True}) for row in run.requirements)
-    # One assessed Direct, two still pending (queued, not assessed) — the screenshot scenario.
-    from proofcv.schemas import Match
-    matches = (Match(requirement_id=rows[0].requirement_id, status=Status.DIRECT, rationale="Observed."),
-               Match(requirement_id=rows[1].requirement_id, status=Status.UNKNOWN, rationale="Queued."),
-               Match(requirement_id=rows[2].requirement_id, status=Status.UNKNOWN, rationale="Queued."))
-    run = run.model_copy(update={"requirements": rows, "matches": matches, "status": "investigated",
-                                 "pending_requirements": (rows[1].requirement_id, rows[2].requirement_id)})
-    store.save_run(run)
-    store.save_intake(intake.model_copy(update={"run_id": run.run_id}))
-
+def test_demo_grade_journey_reaches_results(store, monkeypatch):
+    _settings(store, monkeypatch)
+    _seed_resume(store)
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
-    next(b for b in app.button if b.label == "Open saved analysis").click().run(timeout=30)
+    assert any("Selected resume" in c.value for c in app.caption)
+    app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
+    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
     assert not app.exception
-    text = " ".join([*(w.value for w in app.warning), *(w.value for w in app.markdown),
-                     *(w.value for w in app.info), *(w.value for w in app.caption)])
-    # R7.4: no final candidate-fit percentage on a partial run; explicit incomplete/pending wording.
-    assert "Investigation incomplete" in text
-    assert "1 of 3 assessed" in text and "2 pending" in text
-    assert not re.search(r"Candidate fit\s*·\s*\d", text)
+    # Jumped to Results with a Resume match metric and a selectable rubric table.
+    assert app.session_state["stage"] == "Results"
+    assert any(m.label == "Resume match" for m in app.metric)
+    assert app.dataframe, "expected a selectable rubric table"
+    assert any("Job requirements" in s.value for s in app.subheader)
+    # Eligibility and non-scored criteria are shown separately.
+    assert any("Eligibility and other criteria" in s.value for s in app.subheader)
 
+
+def test_results_filter_does_not_error(store, monkeypatch):
+    _settings(store, monkeypatch)
+    _seed_resume(store)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
+    app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
+    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    # Switching the filter re-runs the page and must not call the model or raise.
+    required_filter = next(r for r in app.radio if set(r.options) == {"All", "Required", "Preferred"})
+    required_filter.set_value("Required").run(timeout=30)
+    assert not app.exception
+    assert app.session_state["stage"] == "Results"
