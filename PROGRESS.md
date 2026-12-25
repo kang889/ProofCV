@@ -1,6 +1,6 @@
 # ProofCV progress
 
-The MVP runs locally. The synthetic browser and comparison runs completed. Live model validation, independent label review and real PDF layout validation remain release gates.
+The MVP runs locally. The synthetic browser and comparison runs completed. R7 offline passed; live-scale validation, independent label review and real PDF layout validation remain release gates. Current approved scope: [R8 final reliability](docs/R8_FINAL_RELIABILITY.md), implementation pending.
 
 ## Phase gates
 
@@ -286,3 +286,17 @@ uv run --locked python -m proofcv.live_check --stage scale --allow-paid --max-us
 
 It runs minimal qualification first and stops on the first failed stage. I have not run it (no approved budget). Until it passes, R7 is not declared complete and no stable release should claim reliable full-scale live coverage. Playwright CLI visual gates and the earlier R6 release/license gates also remain as previously recorded.
 
+
+
+## R8 — owner-approved final corrective contract (2026-12-25)
+
+**Status: documentation updated; runtime implementation and gates not yet run.** See [R8 contract](docs/R8_FINAL_RELIABILITY.md) and [final Kiro prompt](docs/R8_KIRO_PROMPT.md). Inspected current main 4f7a356: existing graph record/progress and status, budget/provider/resume, master/profile schema and ingestion/portfolio, numeric verifier, drafting truncation and repair, scoring, DOCX renderer and live_check harness. R7 reported offline results are retained as historical; original R5/R7 live scale gate still unpassed. Do not infer precise live root cause from unavailable private logs. Owner approves US$0.25 total R8 live synthetic API testing including every request, qualification, retry/debug and process; no paid calls made during this docs-only update (any prior R8 spend must be reconciled before live testing).
+
+- [ ] R8.1: actual 24+ reviewed criteria completion, reserved budgets, pending-only durable resume and truthful state.
+- [ ] R8.2: full source-linked structured candidate facts and portfolio ownership distinctions.
+- [ ] R8.3: numeric literal/version/date vs measurement semantics with preserved safety gates.
+- [ ] R8.4: complete structured master-derived draft, bounded repair and independent re-verification.
+- [ ] R8.5: correct scores, UI states and checked export.
+- [ ] R8.6: relevant offline and actual budget-capped live full journey; cumulative allowance/usage record.
+
+Docs-only: no runtime code changed, no runtime tests or new paid calls; cross-reference and consistency checks only. R6 outstanding visual/distribution/release gates remain separate.
