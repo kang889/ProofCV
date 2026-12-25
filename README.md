@@ -1,8 +1,8 @@
 # ProofCV
 
-ProofCV is a local workbench for tailoring a technical resume. Review a job's requirements, investigate selected evidence, confirm the proposed claims, and download a resume with a separate private evidence report.
+ProofCV is transitioning to a simple local resume grader: upload a resume, paste a job description and analyse it against a transparent job-specific rubric. [R9](docs/R9_RESUME_GRADER.md) is the approved direction, implementation pending; older executable scope described below remains historical/current legacy behavior until updated.
 
-**Current limitation:** small official OpenAI synthetic live runs passed, but the previous 17-criterion scale run and a 15-criterion owner run stopped at investigation limits. A Ready model is not a complete application analysis. R7 [reliability plan](docs/INVESTIGATION_RELIABILITY.md) has reported offline implementation, but the live scale gate remains open. [R8](docs/R8_FINAL_RELIABILITY.md) is the current approved corrective scope, implementation pending; do not interpret provisional 0% with Unknown/pending results as candidate fit. Keep saved inputs; do not repeatedly restart paid investigations to work around the limit.
+**Current limitation:** R8 live scale remained incomplete despite offline fixes. R9 is the approved simplified workflow and rubric-first redesign; it is not implemented or live-validated yet. Read [R9 contract](docs/R9_RESUME_GRADER.md) and [progress](PROGRESS.md). Do not repeatedly restart paid legacy investigations. Existing run instructions below describe the current legacy application until R9 is implemented.
 
 ## Run locally (actual agent)
 
@@ -115,3 +115,8 @@ See the [implementation contract](BUILD.md), [UX contract](docs/UX.md), [distrib
 ### Current R8 work
 
 [R8 final corrective contract](docs/R8_FINAL_RELIABILITY.md) is approved for implementation, not yet proven complete. It targets realistic 24+ criterion investigation and durable recovery, structured complete master-resume tailoring, numeric literal vs measured-result checks, portfolio ownership, verified draft and checked export. Existing live examples above remain historical/current CLI usage; use the proposed R8-specific stage only after implemented and tested. Development paid validation is capped at US$0.25 cumulatively for R8, not per run, before any actual paid HTTP call; only synthetic fixtures. See [progress](PROGRESS.md#r8--owner-approved-final-corrective-contract-2026-12-25) and [developer prompt](docs/R8_KIRO_PROMPT.md).
+
+
+### Current R9 direction
+
+[Approved R9](docs/R9_RESUME_GRADER.md) replaces the primary agentic investigation/drafting flow with resume upload + posting paste + one Analyse action, bounded structured grading and simple Results rubric. It is a resume evidence match, not an employer ATS score. Existing old usage/agent distribution descriptions are historical until implementation updates them. [Final Kiro prompt](docs/R9_KIRO_PROMPT.md). R9 tests are offline-first; no new live paid allowance was approved. No claims about current functionality until implementation/test results are recorded.
