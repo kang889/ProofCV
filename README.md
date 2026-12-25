@@ -2,7 +2,7 @@
 
 ProofCV is a local workbench for tailoring a technical resume. Review a job's requirements, investigate selected evidence, confirm the proposed claims, and download a resume with a separate private evidence report.
 
-**Current limitation:** small official OpenAI synthetic live runs passed, but the previous 17-criterion scale run and a 15-criterion owner run stopped at investigation limits. A Ready model is not a complete application analysis. R7 [reliability plan](docs/INVESTIGATION_RELIABILITY.md) is approved and pending; do not interpret provisional 0% with Unknown/pending results as candidate fit. Keep saved inputs; do not repeatedly restart paid investigations to work around the limit.
+**Current limitation:** small official OpenAI synthetic live runs passed, but the previous 17-criterion scale run and a 15-criterion owner run stopped at investigation limits. A Ready model is not a complete application analysis. R7 [reliability plan](docs/INVESTIGATION_RELIABILITY.md) has reported offline implementation, but the live scale gate remains open. [R8](docs/R8_FINAL_RELIABILITY.md) is the current approved corrective scope, implementation pending; do not interpret provisional 0% with Unknown/pending results as candidate fit. Keep saved inputs; do not repeatedly restart paid investigations to work around the limit.
 
 ## Run locally (actual agent)
 
@@ -110,3 +110,8 @@ playwright-cli -s=proofcv close
 Use `tests/e2e/intake.js` with a separate fresh synthetic store to check uploads, failed optional imports and evidence reuse.
 
 See the [implementation contract](BUILD.md), [UX contract](docs/UX.md), [distribution plan](docs/DISTRIBUTION.md), [R7 reliability plan](docs/INVESTIGATION_RELIABILITY.md), [developer setup](docs/AGENT_TOOLS.md), and [progress log](PROGRESS.md).
+
+
+### Current R8 work
+
+[R8 final corrective contract](docs/R8_FINAL_RELIABILITY.md) is approved for implementation, not yet proven complete. It targets realistic 24+ criterion investigation and durable recovery, structured complete master-resume tailoring, numeric literal vs measured-result checks, portfolio ownership, verified draft and checked export. Existing live examples above remain historical/current CLI usage; use the proposed R8-specific stage only after implemented and tested. Development paid validation is capped at US$0.25 cumulatively for R8, not per run, before any actual paid HTTP call; only synthetic fixtures. See [progress](PROGRESS.md#r8--owner-approved-final-corrective-contract-2026-12-25) and [developer prompt](docs/R8_KIRO_PROMPT.md).
