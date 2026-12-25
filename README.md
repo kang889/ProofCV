@@ -27,7 +27,7 @@ Install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/
 
 Local records are stored under `.private/` by default, including previous runs and retained snapshots. Keep resume inputs, private evidence, credentials and downloaded artifacts outside public Git. ProofCV only prepares files for the candidate.
 
-Local import and structured requirement extraction are available without a key. Live investigation, drafting and verification require a compatible model. Use **Test live provider** under **Model provider** to check structured results and tool calling with synthetic data. Provider failures leave local requirements available for review. See the [upgrade contract](docs/INTAKE_AGENT_UPGRADE.md) and [verification results](PROGRESS.md).
+Local import and structured requirement extraction are available without a key. Live investigation, drafting and verification require a compatible model. Use **Test live provider** under **Model provider** to check structured results and tool calling with synthetic data. Current known limitations: equivalent non-bullet pasted postings can yield zero requirements if AI enrichment fails; the live OpenRouter tool-to-verifier flow has not yet passed. [R4 recovery spec](docs/LIVE_AGENT_RECOVERY.md) is approved and pending; local/stub success is not proof of live model readiness. See the [upgrade contract](docs/INTAKE_AGENT_UPGRADE.md) and [verification results](PROGRESS.md).
 
 ## Validate
 

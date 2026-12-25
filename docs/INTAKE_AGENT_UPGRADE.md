@@ -1,6 +1,6 @@
 # ProofCV — low-friction intake and agentic reliability upgrade
 
-Status: **owner-approved specification; implementation pending**. This is the next scoped development iteration after the v0.1 MVP (R1–R3), not a claim that features/tests already work. Read together with [BUILD](../BUILD.md), [UX](UX.md), [EVALUATION](EVALUATION.md), [AGENT_TOOLS](AGENT_TOOLS.md) and [PROGRESS](../PROGRESS.md). This document supersedes older input, URL and per-requirement scheduling details only; evidence, privacy, approval, scoring and export invariants remain mandatory.
+Status: **R1–R3 implemented; offline gates recorded, live R3 gate pending** (baseline 8115e8d). The next owner-approved recovery iteration is [R4 — LIVE_AGENT_RECOVERY.md](LIVE_AGENT_RECOVERY.md). It fixes the reproduced formatting-sensitive extractor and unvalidated live model, and supersedes conflicting R2/R3 extraction/provider/retry details. Do not reimplement R1–R3. This document records their original design and is not a claim of live success. Read together with [BUILD](../BUILD.md), [UX](UX.md), [EVALUATION](EVALUATION.md), [AGENT_TOOLS](AGENT_TOOLS.md) and [PROGRESS](../PROGRESS.md). This document supersedes older input, URL and per-requirement scheduling details only; evidence, privacy, approval, scoring and export invariants remain mandatory.
 
 ## Objective and measured starting point
 
@@ -99,7 +99,7 @@ flowchart TD
 
 References: [Anthropic Building Effective Agents](https://www.anthropic.com/research/building-effective-agents) (deterministic routing vs LLM agents, tool use, evaluator–optimizer); [LangGraph overview](https://docs.langchain.com/oss/python/langgraph/overview), [workflows/agents guide](https://docs.langchain.com/oss/python/langgraph/workflows-agents), [LangGraph source](https://github.com/langchain-ai/langgraph) (state, conditional routing, human review); [MCP tools spec](https://modelcontextprotocol.io/specification/2026-07-28/server/tools), [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (model-controlled tool discovery/invocation over actual transport); [SQLite FTS5](https://www.sqlite.org/fts5.html) (local shortlist, not semantic proof); [OWASP LLM prompt injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/) and [excessive agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/) (untrusted text and least privilege). No extra agent swarm, external vector DB or unneeded rewrite.
 
-## Implementation order and gates (new scoped iteration)
+## Original R1–R3 implementation order and gates
 
 | Phase | Change | Gate |
 |---|---|---|

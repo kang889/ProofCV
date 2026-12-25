@@ -100,3 +100,7 @@ Desktop preview left, evidence right; mobile stack. Each bullet/skill has status
 - 1440×900 desktop and ~390×844 mobile, 200% zoom/reflow, focus/tab order, meaningful labels, no overlaps/clipping, all statuses understandable without color. Native errors related to fields.
 - Capture screenshots of three steps with synthetic data only; inspect visually with Playwright CLI plus targeted accessible selectors. No unnecessary full browser suite for docs-only edit.
 - Resume PDF inspect full page at actual size: >=10pt and >=0.5 inch margins, parsed text/order and links; layout polish cannot change evidence constraints.
+
+## R4 recovery UX (approved, pending)
+
+Follow [R4.3](LIVE_AGENT_RECOVERY.md#r43--recovery-ui-and-saved-state) before modifying review controls. The current blank requirements editor after a timeout is a known failure, not a completed analysis. Render saved source candidates and real counts immediately, separate optional ambiguous AI enrichment from offline review, expose re-extract/retry from the same saved posting, and gate live investigation on nonempty valid confirmed rows and a qualified model. Preserve edits/results through rerun, and resume only pending work. Reuse the three-step layout and native controls; do not add another wizard. Design references and concrete browser gates are in R4.

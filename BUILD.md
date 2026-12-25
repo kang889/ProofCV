@@ -205,7 +205,7 @@ Use [OWASP LLM01 Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-
 
 ## 8. Phases and acceptance gates
 
-For an original-MVP request, follow P0–P5 sequentially. The current owner-approved usability/reliability upgrade is R1–R3 in [INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md); implement those scoped gates against the current code, not a fresh rebuild. Continue without unnecessary confirmation until all feasible gates are satisfied; for scoped requests implement only the requested/next incomplete phase. Keep diffs and test scopes small. Do not claim successful test or benchmark unrun. See [EVALUATION.md](docs/EVALUATION.md). Each phase needs targeted tests, actual command/output, relevant reference followed, limitations in PROGRESS.md.
+For an original-MVP request, follow P0–P5 sequentially. The current owner-approved next iteration is **R4 in [LIVE_AGENT_RECOVERY.md](docs/LIVE_AGENT_RECOVERY.md)**; R1–R3 in [INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md) are implemented, with the live R3 gate still pending. Implement R4 against current code, not a rebuild. R4 is authoritative for extraction, provider qualification and recovery; a successful real MCP/LLM/verification/approved-export run is mandatory. Continue without unnecessary confirmation until all feasible gates are satisfied; for scoped requests implement only the requested/next incomplete phase. Keep diffs and test scopes small. Do not claim successful test or benchmark unrun. See [EVALUATION.md](docs/EVALUATION.md). Each phase needs targeted tests, actual command/output, relevant reference followed, limitations in PROGRESS.md.
 
 | Phase | Deliverable | Acceptance gate |
 |---|---|---|
@@ -218,7 +218,7 @@ For an original-MVP request, follow P0–P5 sequentially. The current owner-appr
 
 Time-box MVP. Do not block first usable delivery on P5 polish/advanced retrieval. P0-P3 are core; P4 makes it usable; P5 strengthens portfolio. Only run impacted unit/integration tests after a scoped change, targeted Playwright if UI affected, and full core regression at final release or when shared contracts/security changed. No wasted full suite after trivial doc edits.
 
-### Next iteration (R1–R3; pending)
+### Previous iteration (R1–R3; implemented, live gate pending)
 
 | Phase | Deliverable | Acceptance gate |
 |---|---|---|
@@ -226,7 +226,18 @@ Time-box MVP. Do not block first usable delivery on P5 polish/advanced retrieval
 | R2 | Local-first requirement extraction, optional AI enrichment, typed failure and provider capability check | 17-bullet equivalent fixture reaches review without provider; ambiguous path uses structured output; failures preserve input and source mapping |
 | R3 | Adaptive batched evidence investigator, shared request budget, independent verification | Actual MCP transport with adaptive search, per-criterion match, live synthetic model trace (if authorized and available), no unsupported approved claims, before/after call/quality metrics |
 
-All implementation specifics, references, limits, and testing criteria: [INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md). The agent remains LLM-driven for reasoning and tool decisions; do not use demo as a silent live fallback.
+All R1–R3 implementation specifics, references, limits, and testing criteria: [INTAKE_AGENT_UPGRADE.md](docs/INTAKE_AGENT_UPGRADE.md). The agent remains LLM-driven for reasoning and tool decisions; do not use demo as a silent live fallback.
+
+### R4 — immediate recovery priority (approved; pending)
+
+| Phase | Deliverable | Acceptance gate |
+|---|---|---|
+| R4.1 | One format-agnostic segmenter, exact source ranges, local review | All 17 fixture criteria in plain/Markdown/Unicode/numbered/wrapped formats, semantic and range equality, no required API call |
+| R4.2 | Exact model qualification, compatible provider routing and bounded retries | Real structured output + actual MCP invocation and follow-up + fresh verifier, same qualified model; no paid/unknown router fallback |
+| R4.3 | Populated review, in-place re-extract/retry, durable partial work | Saved posting/edits/results and budgets retained on failure/resume; valid confirmed rows and qualified model before live investigation |
+| R4.4 | Targeted regression + live E2E | Nonempty supported synthetic evidence, model tool trace, independent verifier rejects unsupported claim, user approval and resume export; actual outcomes documented |
+
+Follow [LIVE_AGENT_RECOVERY.md](docs/LIVE_AGENT_RECOVERY.md) for exact code targets, references, test matrix, failure behavior and release criteria. Do not mark R4 done if live provider is blocked.
 
 ### Demo story
 Use a synthetic candidate and job with Python OR C++, PyTorch, agentic capability, one unsupported result and one team contribution; show search trace, requirement table, a claim rejected for exaggeration, approved revised resume, evidence export. Optional real owner-run local trial on selected repos, never publish private documents or exact private user details. See actual public examples of benchmark caveats in [TradeStress results](https://github.com/kang889/TradeStress/blob/main/docs/results/README.md) and project split in [LANTERN team plan](https://github.com/kang889/HackRift_26/blob/main/TEAM_PLAN.md); use only selected, publicly available evidence as references, not as proof of any individual's contribution.
