@@ -8,31 +8,31 @@ async page => {
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await stage("Profile").click();
-  await page.getByRole("textbox", { name: "Full name" }).fill("Browser Fixture");
-  await page.getByRole("textbox", { name: "Full name" }).press("Tab");
-  if (await page.getByRole("textbox", { name: "Contact line" }).evaluate(el => el !== document.activeElement))
-    throw new Error("Keyboard focus did not move to Contact line");
-  await page.getByRole("textbox", { name: "Contact line" }).fill("browser@example.test");
-  await page.getByRole("textbox", { name: "Public profile links (comma separated)" }).fill("https://example.test/");
-  await page.getByRole("textbox", { name: "Master resume text" }).fill(
-    "Built a Python experiment runner.\nDegree coursework includes data structures."
-  );
-  await screenshot("profile-desktop");
-  await button("Save profile and continue").click();
-  await page.getByRole("textbox", { name: "Job description" }).fill("Required: Python or C++\nPreferred: MCP");
+  await stage("Inputs").click();
+  await page.getByText("Paste text", { exact: true }).click();
+  const resume = page.getByRole("textbox", { name: "Master resume text" });
+  await resume.fill("Browser Fixture\nBuilt a Python experiment runner.\nDegree coursework includes data structures.");
+  await resume.press("Tab");
+  const job = page.getByRole("textbox", { name: "Job description or public URL" });
+  await job.fill("Required: Python or C++\nPreferred: MCP");
   const postingUrl = "https://example.test/jobs?jobId=100&type=standard";
-  const postingField = page.getByRole("textbox", { name: "Posting URL (optional)" });
-  await postingField.fill(postingUrl);
-  await button("Extract requirements").click();
+  await page.getByText("Posting reference", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Original posting URL (optional)" }).fill(postingUrl);
+  await screenshot("inputs-desktop");
+  await button("Analyse application").click();
+  await page.getByText("Review the job posting", { exact: true }).click();
+  if (await page.getByRole("link", { name: "Open original posting" }).getAttribute("href") !== postingUrl)
+    throw new Error("Posting URL was not retained");
   await button("Confirm and investigate").click();
   await visible("Candidate fit");
-  if (await postingField.inputValue() !== postingUrl) throw new Error("Posting URL was not retained");
   await visible("66.7%");
   await visible("Built a Python experiment runner.");
   await screenshot("analyse-desktop");
   await button("Generate resume").click();
   await visible("Claim evidence");
+  if (await page.getByRole("textbox", { name: "Full name" }).inputValue() !== "Browser Fixture")
+    throw new Error("Resume identity was not suggested");
+  await button("Confirm identity").click();
   if (await button("Approve verified draft").isEnabled()) throw new Error("Approval enabled before candidate confirmation");
   await page.getByText("Line 1 · Supported · Confirmation needed", { exact: true }).click();
   await page.getByRole("textbox", { name: "Edit line 1" }).fill("Built a Python runner for 10,000 users.");
@@ -59,11 +59,11 @@ async page => {
   await screenshot("review-desktop");
   for (const width of [390, 720]) {
     await page.setViewportSize({ width, height: 844 });
-    for (const label of ["Review & export", "Analyse", "Profile"]) {
+    for (const label of ["Review & export", "Requirements & evidence", "Inputs"]) {
       await stage(label).click();
       await page.getByRole("heading", { name: label, exact: true }).waitFor();
-      if (label === "Profile") await page.getByRole("textbox", { name: "Full name" }).waitFor();
-      if (label === "Analyse") await page.getByRole("textbox", { name: "Job description" }).waitFor();
+      if (label === "Inputs") await visible("Master resume");
+      if (label === "Requirements & evidence") await visible("Review the job posting");
       if (label === "Review & export") await visible("Claim evidence");
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       if (overflow) throw new Error(label + " overflows at " + width + "px");

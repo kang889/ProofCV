@@ -17,24 +17,23 @@ Open [ProofCV on localhost](http://127.0.0.1:8501). Select **Load synthetic exam
 
 Configure `PROOFCV_PROVIDER=openai`, `PROOFCV_MODEL` and `OPENAI_API_KEY` in your ignored `.env` to use a LangChain chat model that supports tool calling and structured outputs. ProofCV sends selected, redacted job and evidence snippets to the configured provider. `PROOFCV_OPENAI_BASE_URL` supports a compatible endpoint. A public GitHub repository can be selected anonymously. For a private repository, set `PROOFCV_GITHUB_TOKEN` to a fine-grained token with read-only Contents access to that repository.
 
-Install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) for PDF conversion. If the executable is outside the default paths, set `PROOFCV_SOFFICE` to its full path. DOCX and private evidence reports are available when PDF conversion is unavailable. For portfolio URLs, configure `PROOFCV_PORTFOLIO_HOSTS` as a comma-separated HTTPS host allowlist. You can always paste the portfolio text.
+Install [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/) for PDF conversion. If the executable is outside the default paths, set `PROOFCV_SOFFICE` to its full path. DOCX and private evidence reports are available when PDF conversion is unavailable.
 
 ## Workflow
 
-1. **Profile.** Upload or paste your master resume. Set your confirmed contact details and choose portfolio, repository and document evidence. Use a reference resume only as a style reference. Re-import a changed source before analysing it again.
-2. **Analyse.** Paste the job posting and confirm the extracted requirements. The bounded LangGraph investigator uses local MCP tools to retrieve evidence from the pinned profile snapshot. Open any requirement to see the excerpt, evidence and ownership. Candidate fit measures configured evidence coverage. Eligibility appears separately.
-3. **Review & export.** Compare the original and proposed resumes. Confirm candidate statements, remove unsupported lines, and recheck edits. Approve the verified draft before preparing downloads. Resume coverage uses the same requirement weights as candidate fit.
+1. **Inputs.** Upload or paste a master resume. Paste job text or a public HTTPS link, or upload the posting as PDF, DOCX or TXT. Add optional portfolio, GitHub and document evidence as needed. Review imported web text before analysing. Use paste or upload for pages that block access or need JavaScript. Saved evidence is ready for the next job.
+2. **Requirements & evidence.** Review and edit the locally extracted requirements. A configured model can interpret unstructured sections. Live investigation uses LangGraph and real local MCP to choose and run evidence tools for groups of related requirements. Open a criterion to inspect the supporting excerpt and ownership.
+3. **Review & export.** Confirm your resume identity and candidate statements. Recheck changes and resolve unsupported lines before approving the verified draft. Resume coverage uses the same requirement weights as candidate fit.
 
 Local records are stored under `.private/` by default, including previous runs and retained snapshots. Keep resume inputs, private evidence, credentials and downloaded artifacts outside public Git. ProofCV only prepares files for the candidate.
 
-## Next development iteration (approved, not implemented)
-
-[Low-friction intake and agentic reliability upgrade](docs/INTAKE_AGENT_UPGRADE.md): unified resume/job upload or paste, public job/portfolio URL import with safe fallback, reusable local evidence, local-first requirement review, and adaptive bounded LangGraph/MCP investigation with independent verification. Real investigation/drafting/verification still require a configured compatible LLM; local import/extraction is not a replacement for the agent. Current baseline behavior is described above. See [UX](docs/UX.md), [evaluation gates](docs/EVALUATION.md) and [progress](PROGRESS.md).
+Local import and structured requirement extraction are available without a key. Live investigation, drafting and verification require a compatible model. Use **Test live provider** under **Model provider** to check structured results and tool calling with synthetic data. Provider failures leave local requirements available for review. See the [upgrade contract](docs/INTAKE_AGENT_UPGRADE.md) and [verification results](PROGRESS.md).
 
 ## Validate
 
 ```powershell
 uv run --locked pytest -q
+uv run --locked python -m eval.compare_batches --output eval/results/r1-r3-batches.json
 uv run --locked python -m eval.run --dataset eval/datasets/heldout --baseline all --output eval/results/run.json
 ```
 
@@ -47,5 +46,7 @@ playwright-cli -s=proofcv open http://127.0.0.1:8501 --browser=msedge
 playwright-cli -s=proofcv run-code --filename=tests/e2e/workbench.js
 playwright-cli -s=proofcv close
 ```
+
+Use `tests/e2e/intake.js` with a separate fresh synthetic store to check uploads, failed optional imports and evidence reuse.
 
 See the [implementation contract](BUILD.md), [UX contract](docs/UX.md), [developer setup](docs/AGENT_TOOLS.md), and [progress log](PROGRESS.md).

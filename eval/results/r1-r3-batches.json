@@ -1,0 +1,75 @@
+{
+  "model": "offline structured stub with real local MCP",
+  "attempt_limit": 12,
+  "cases": {
+    "small": {
+      "per_criterion": {
+        "criteria": 4,
+        "correct": 4,
+        "unknown": 0,
+        "exact_citations": 3,
+        "citations": 3,
+        "model_attempts": 7,
+        "tool_attempts": 3,
+        "elapsed_seconds": 1.348,
+        "input_tokens": null,
+        "output_tokens": null,
+        "model_cost": null,
+        "stop_reasons": [
+          "assessed"
+        ]
+      },
+      "batched": {
+        "criteria": 4,
+        "correct": 4,
+        "unknown": 0,
+        "exact_citations": 3,
+        "citations": 3,
+        "model_attempts": 3,
+        "tool_attempts": 2,
+        "elapsed_seconds": 1.238,
+        "input_tokens": null,
+        "output_tokens": null,
+        "model_cost": null,
+        "stop_reasons": [
+          "assessed"
+        ]
+      }
+    },
+    "17_criteria": {
+      "per_criterion": {
+        "criteria": 17,
+        "correct": 9,
+        "unknown": 8,
+        "exact_citations": 8,
+        "citations": 8,
+        "model_attempts": 12,
+        "tool_attempts": 3,
+        "elapsed_seconds": 1.22,
+        "input_tokens": null,
+        "output_tokens": null,
+        "model_cost": null,
+        "stop_reasons": [
+          "assessed",
+          "model_budget"
+        ]
+      },
+      "batched": {
+        "criteria": 17,
+        "correct": 17,
+        "unknown": 0,
+        "exact_citations": 10,
+        "citations": 10,
+        "model_attempts": 10,
+        "tool_attempts": 5,
+        "elapsed_seconds": 0.947,
+        "input_tokens": null,
+        "output_tokens": null,
+        "model_cost": null,
+        "stop_reasons": [
+          "assessed"
+        ]
+      }
+    }
+  }
+}

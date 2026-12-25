@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from proofcv.schemas import Draft, Profile, Run, Source
+from proofcv.schemas import Draft, IntakeDraft, Profile, Run, Source
 
 
 class Storage:
@@ -44,7 +44,19 @@ class Storage:
                     run_id TEXT REFERENCES runs(id), source_id TEXT REFERENCES sources(id),
                     PRIMARY KEY (run_id, source_id)
                 );
-                PRAGMA user_version=1;
+                CREATE TABLE IF NOT EXISTS intake (id INTEGER PRIMARY KEY CHECK(id=1), record TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS web_snapshots (
+                    source_id TEXT PRIMARY KEY REFERENCES sources(id), raw BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS model_attempts (
+                    run_id TEXT NOT NULL REFERENCES runs(id), stage TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS model_attempts_run ON model_attempts(run_id, stage);
+                CREATE TABLE IF NOT EXISTS tool_attempts (
+                    run_id TEXT NOT NULL REFERENCES runs(id), targets TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS tool_attempts_run ON tool_attempts(run_id);
+                PRAGMA user_version=4;
             """)
 
     def profile(self) -> Profile | None:
@@ -56,12 +68,89 @@ class Storage:
         with self.connect() as db:
             db.execute("INSERT OR REPLACE INTO profile VALUES (1, ?)", (profile.model_dump_json(),))
 
+    def intake(self) -> IntakeDraft | None:
+        with self.connect(readonly=True) as db:
+            row = db.execute("SELECT record FROM intake WHERE id=1").fetchone()
+        return IntakeDraft.model_validate_json(row[0]) if row else None
+
+    def save_intake(self, draft: IntakeDraft):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT record FROM intake WHERE id=1").fetchone()
+            db.execute("INSERT OR REPLACE INTO intake VALUES (1, ?)", (draft.model_dump_json(),))
+            if row:
+                old = IntakeDraft.model_validate_json(row[0])
+                for source_id in self.intake_sources(old) - self.intake_sources(draft):
+                    self.delete_unused_source(db, source_id)
+
+    @staticmethod
+    def intake_sources(draft):
+        return {item.source_id for item in (draft.master, draft.job, *draft.evidence, *draft.failures)
+                if item and item.source_id}
+
+    def discard_unused_source(self, source_id: str):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT record FROM intake WHERE id=1").fetchone()
+            if not row or source_id not in self.intake_sources(IntakeDraft.model_validate_json(row[0])):
+                self.delete_unused_source(db, source_id)
+
+    @staticmethod
+    def delete_unused_source(db, source_id):
+        if db.execute("SELECT 1 FROM run_sources WHERE source_id=? LIMIT 1", (source_id,)).fetchone():
+            return
+        confirmed = db.execute("SELECT record FROM profile WHERE id=1").fetchone()
+        if confirmed and source_id in Profile.model_validate_json(confirmed[0]).sources:
+            return
+        db.execute("DELETE FROM search WHERE span_id IN (SELECT id FROM spans WHERE source_id=?)", (source_id,))
+        for table in ("spans", "web_snapshots"):
+            db.execute(f"DELETE FROM {table} WHERE source_id=?", (source_id,))
+        db.execute("DELETE FROM sources WHERE id=?", (source_id,))
+
+    def candidate(self):
+        draft, profile = self.intake(), self.profile()
+        if draft is None or (profile and draft.version == profile.version):
+            return profile
+        return draft.candidate()
+
+    def claim_model_attempt(self, run_id: str, stage: str, total_limit: int, stage_limit: int) -> bool:
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            counts = dict(db.execute("SELECT stage, count(*) FROM model_attempts WHERE run_id=? GROUP BY stage",
+                                     (run_id,)).fetchall())
+            if sum(counts.values()) >= total_limit or counts.get(stage, 0) >= stage_limit:
+                return False
+            db.execute("INSERT INTO model_attempts VALUES (?, ?)", (run_id, stage))
+        return True
+
+    def model_attempts(self, run_id: str) -> dict[str, int]:
+        with self.connect(readonly=True) as db:
+            return dict(db.execute("SELECT stage, count(*) FROM model_attempts WHERE run_id=? GROUP BY stage",
+                                   (run_id,)).fetchall())
+
+    def claim_tool_attempt(self, run_id: str, targets: tuple[str, ...], total_limit: int, per_target: int) -> bool:
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            total = db.execute("SELECT count(*) FROM tool_attempts WHERE run_id=?", (run_id,)).fetchone()[0]
+            counts = db.execute("""SELECT value, count(*) FROM tool_attempts, json_each(targets)
+                                   WHERE run_id=? GROUP BY value""", (run_id,)).fetchall()
+            used = dict(counts)
+            if total >= total_limit or any(used.get(key, 0) >= per_target for key in targets):
+                return False
+            db.execute("INSERT INTO tool_attempts VALUES (?, ?)", (run_id, json.dumps(targets)))
+        return True
+
     def sources(self, ids: tuple[str, ...]) -> list[Source]:
         with self.connect(readonly=True) as db:
             rows = db.execute("SELECT record FROM sources WHERE id IN (SELECT value FROM json_each(?))",
                               (json.dumps(ids),)).fetchall()
         by_id = {source.source_id: source for row in rows if (source := Source.model_validate_json(row[0]))}
         return [by_id[key] for key in ids if key in by_id]
+
+    def raw_source(self, source_id: str) -> bytes | None:
+        with self.connect(readonly=True) as db:
+            row = db.execute("SELECT raw FROM sources WHERE id=?", (source_id,)).fetchone()
+        return row[0] if row else None
 
     def save_run(self, run: Run, *, job: str | None = None, sources: tuple[str, ...] = (),
                  draft: Draft | None = None):

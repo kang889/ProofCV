@@ -15,7 +15,8 @@ def tokens(text: str) -> list[str]:
     return [ALIASES.get(word, word) for word in TOKEN.findall(text.lower())]
 
 
-def ingest(store: Storage, source: Source, raw: bytes, blocks: Iterable[Block]) -> Source:
+def ingest(store: Storage, source: Source, raw: bytes, blocks: Iterable[Block], *,
+           snapshot: bytes | None = None) -> Source:
     if digest(raw) != source.sha256:
         raise ValueError("Source hash does not match the uploaded content.")
     spans = []
@@ -34,10 +35,14 @@ def ingest(store: Storage, source: Source, raw: bytes, blocks: Iterable[Block]) 
         for row in rows:
             cached = Source.model_validate_json(row[0])
             keys = ("source_type", "title", "locator", "version", "privacy", "access_state", "notice",
-                    "owner_selected", "selection_key")
+                    "owner_selected", "selection_key", "snapshot_sha256")
             if all(getattr(cached, key) == getattr(source, key) for key in keys):
                 return cached
         db.execute("INSERT INTO sources VALUES (?, ?, ?)", (source.source_id, source.model_dump_json(), raw))
+        if snapshot is not None:
+            if source.snapshot_sha256 != digest(snapshot):
+                raise ValueError("Web snapshot hash does not match the fetched content.")
+            db.execute("INSERT INTO web_snapshots VALUES (?, ?)", (source.source_id, snapshot))
         db.executemany("INSERT INTO spans VALUES (?, ?, ?)",
                        ((s.span_id, s.source_id, s.model_dump_json()) for s in spans))
         db.executemany("INSERT INTO search VALUES (?, ?)", (

@@ -10,14 +10,16 @@ class WorkflowError(ValueError):
 
 
 class Investigation(TypedDict):
-    requirements: tuple[Requirement, ...]
+    groups: tuple[tuple[Requirement, ...], ...]
     position: int
     messages: list[BaseMessage]
-    seen: list[str]
-    queries: list[str]
+    seen: dict[str, list[str]]
+    queries: dict[str, list[str]]
     trace: list[dict]
     matches: list[Match]
-    findings: dict[str, Finding]
+    findings: dict[str, dict[str, Finding]]
     attempts: int
     reply: BaseMessage | None
     stop_reason: str
+    pending: list[str]
+    halt: str

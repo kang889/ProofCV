@@ -5,7 +5,7 @@ from pydantic import Field
 from proofcv.evidence.index import read_span, search
 from proofcv.schemas import Claim, Draft, Proposition, Record, ResumeLine, Run, SourceType, Status, Verdict, new_id
 from proofcv.workflow.state import WorkflowError
-from proofcv.workflow.verify import review_event, verify_claim
+from proofcv.workflow.verify import review_event, verify_claim, verify_claims
 
 
 class Proposal(Record):
@@ -42,11 +42,13 @@ def demo_proposal(context, provider) -> Proposal:
 
 
 async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
-    profile = store.profile()
+    profile = store.candidate()
     if run.status != "investigated" or profile is None or profile.version != run.profile_version:
         raise WorkflowError("Investigate this job using the current profile before drafting.")
     if run.model != provider.identity:
         raise WorkflowError("The provider changed. Analyse the job again.")
+    if provider.settings.provider == "openai" and provider.client is None:
+        raise WorkflowError(provider.settings.provider_error or "Live drafting requires a working provider.")
     started = monotonic()
     context = draft_context(store, run)
     clean = {key: {"text": provider.clean(span.excerpt[:1400]), "kind": span.evidence_kind,
@@ -59,8 +61,9 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
         "ownership evidence. Do not infer personal contribution from a repo, include private URLs, "
         "invent role or degree names, or generalize local metrics. Leave unsupported facts out."
     )
-    if provider.client and clean:
-        proposed = await provider.structured(Proposal, instructions, data)
+    if provider.settings.provider == "openai":
+        provider.attach_budget(store, run.run_id, "drafting")
+        proposed = await provider.structured(Proposal, instructions, data) if clean else Proposal(lines=())
     else:
         proposed = demo_proposal(context, provider)
     claims = []
@@ -69,7 +72,8 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
         used = per_section.get(line.section, 0)
         if used < 3 and line.text not in {item.text for item in claims}:
             per_section[line.section] = used + 1
-            claims.append(await verify_claim(store, run, Claim(**line.model_dump(), claim_id=new_id()), provider))
+            claims.append(Claim(**line.model_dump(), claim_id=new_id()))
+    claims = list(await verify_claims(store, run, claims, provider))
 
     if provider.client:
         repairs = 0
@@ -79,6 +83,7 @@ async def generate(store, run: Run, provider) -> tuple[Run, Draft]:
             if failed.verdict in {Verdict.PARTIAL, Verdict.REJECTED}:
                 repairs += 1
                 try:
+                    provider.attach_budget(store, run.run_id, "repair")
                     repair = await provider.structured(ResumeLine, instructions + " Repair this one line.",
                                                        {**data, "line": provider.clean(failed.text),
                                                         "reason": provider.clean(failed.reason)})
@@ -109,8 +114,9 @@ async def revise(store, run, draft, claim_id, text: str | None, provider) -> Dra
     else:
         ids = tuple(dict.fromkeys(key for prop in claim.propositions for key in prop.span_ids))[:8]
         ownership = tuple(dict.fromkeys(key for prop in claim.propositions for key in prop.ownership_ids))[:4]
-        if provider.client:
+        if provider.settings.provider == "openai":
             try:
+                provider.attach_budget(store, run.run_id, "editing")
                 revised = await provider.structured(
                     ResumeLine,
                     "Decompose the exact edited resume line into atomic propositions without rewriting it. "
@@ -123,7 +129,12 @@ async def revise(store, run, draft, claim_id, text: str | None, provider) -> Dra
                 )
                 propositions = revised.propositions
             except Exception:
-                propositions = (Proposition(text=text, span_ids=ids, ownership_ids=ownership),)
+                claims[position] = claim.model_copy(update={
+                    "text": text, "verdict": Verdict.UNKNOWN, "verifier": "", "candidate_confirmed": False,
+                    "verified_requirements": (), "reason": "Live re-verification is unavailable.",
+                })
+                return draft.model_copy(update={"claims": tuple(claims), "approval": "",
+                                                "history": review_event(draft, "edit_unverified", claim_id)})
         else:
             propositions = (Proposition(text=text, span_ids=ids, ownership_ids=ownership),)
         candidate = Claim(claim_id=claim_id, section=claim.section, text=text, propositions=propositions)

@@ -9,8 +9,9 @@ from proofcv.storage import Storage
 
 
 def test_local_storage_and_config(tmp_path):
-    with pytest.raises(ValidationError):
-        Settings(provider="openai")
+    assert Settings(provider="openai").provider_error
+    assert Settings(provider="openai", model="fixture", openai_key="fixture",
+                    openai_base_url="http://public.example.test/v1").provider_error
     with pytest.raises(ValidationError):
         Profile(name="Invalid\nname")
     store = Storage(tmp_path / "proofcv.sqlite3")

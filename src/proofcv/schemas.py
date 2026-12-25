@@ -49,6 +49,7 @@ class Source(Record):
     access_state: Literal["ok", "unavailable", "unsupported"] = "ok"
     notice: str = ""
     selection_key: str = ""
+    snapshot_sha256: str = ""
     fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -88,6 +89,7 @@ class Requirement(Criterion):
     requirement_id: str
     user_reviewed: bool = False
     score_responsibility: bool = False
+    source_ranges: tuple[tuple[int, int], ...] = ()
 
 
 class Status(StrEnum):
@@ -156,17 +158,54 @@ class Claim(ResumeLine):
     conflict_span_ids: tuple[str, ...] = ()
     attestation_required: bool = False
     candidate_confirmed: bool = False
+    verifier: Literal["", "live", "demo"] = ""
 
 
-class Profile(Record):
+class CandidateSnapshot(Record):
     version: str = Field(default_factory=new_id)
+    sources: tuple[str, ...] = ()
+    original: str = ""
+
+
+class Profile(CandidateSnapshot):
     name: str = Field(min_length=1, max_length=120, pattern=r"^[^\r\n]+$")
     contact: str = Field(default="", max_length=180, pattern=r"^[^\r\n]*$")
     links: tuple[HttpUrl, ...] = Field(default=(), max_length=4)
-    sources: tuple[str, ...] = ()
-    original: str = ""
     github_account: str = Field(default="", pattern=r"^[A-Za-z0-9-]{0,39}$")
     resume_font: Literal["Calibri", "Times New Roman"] = "Calibri"
+
+
+class IntakeItem(Record):
+    item_id: str = Field(default_factory=new_id)
+    role: Literal["master_resume", "job", "portfolio", "repo", "support", "reference", "declaration"]
+    method: Literal["file", "text", "url"]
+    title: str
+    locator: str = ""
+    status: Literal["pending", "ready", "needs_review", "unavailable", "unsupported"]
+    source_id: str = ""
+    version: str = ""
+    sha256: str = ""
+    preview: str = ""
+    error_code: str = ""
+    notice: str = ""
+    ownership_account: str = ""
+
+
+class IntakeDraft(Record):
+    version: str = Field(default_factory=new_id)
+    master: IntakeItem | None = None
+    job: IntakeItem | None = None
+    evidence: tuple[IntakeItem, ...] = ()
+    failures: tuple[IntakeItem, ...] = ()
+    job_input: str = ""
+    resume_input: str = ""
+    run_id: str = ""
+
+    def candidate(self) -> CandidateSnapshot:
+        ready = [item.source_id for item in self.evidence if item.source_id]
+        return CandidateSnapshot(version=self.version,
+                                 sources=tuple(dict.fromkeys([self.master.source_id, *ready])) if self.master else (),
+                                 original=self.master.preview if self.master else "")
 
 
 class Draft(Record):
@@ -191,3 +230,6 @@ class Run(Record):
     usage: dict = Field(default_factory=dict)
     status: Literal["extracted", "investigated", "review", "approved", "exported"] = "extracted"
     warnings: tuple[str, ...] = ()
+    extraction: dict = Field(default_factory=dict)
+    pending_requirements: tuple[str, ...] = ()
+    investigation_resumes: int = 0

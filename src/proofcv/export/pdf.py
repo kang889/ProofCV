@@ -24,7 +24,8 @@ def convert(docx: bytes, settings: Settings) -> bytes:
     if not soffice:
         raise PDFUnavailable("PDF conversion unavailable. Install LibreOffice or configure PROOFCV_SOFFICE.")
     try:
-        with TemporaryDirectory(prefix="pdf-", dir=settings.data_dir.resolve()) as folder:
+        # LibreOffice's Windows profile can crash when nested under a long workspace path.
+        with TemporaryDirectory(prefix="proofcv-pdf-") as folder:
             root = Path(folder)
             source = root / "resume.docx"
             source.write_bytes(docx)

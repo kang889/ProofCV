@@ -3,15 +3,19 @@ import json
 from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import Field, ValidationError
 
-from proofcv.evidence.index import read_span, tokens
+from proofcv.evidence.index import read_span, search, tokens
+from proofcv.evidence.tools import span_summary
 from proofcv.schemas import Category, Finding, Kind, Ownership, Record, Requirement, SourceType, Status
 from proofcv.workflow.measurements import conflicting_durations
 from proofcv.workflow.provider import messages
-from proofcv.workflow.state import Investigation
 
 
 class Assessment(Record):
     findings: dict[str, Finding] = Field(description="Map each exact alternative label to its finding.")
+
+
+class BatchAssessment(Record):
+    criteria: dict[str, Assessment] = Field(description="Map each confirmed requirement ID to its findings.")
 
 
 def alternatives(requirement: Requirement) -> tuple[str, ...]:
@@ -23,22 +27,41 @@ def unknown(reason: str, *, conflict: bool = False) -> Finding:
                    ownership=Ownership.CONFLICT if conflict else Ownership.UNKNOWN)
 
 
-def model_messages(requirement, provider, incomplete):
+def groups_for(requirements, size=4):
+    pending = list(requirements)
+    while pending:
+        first = pending.pop(0)
+        terms = set(tokens(" ".join(alternatives(first))))
+        related = sorted(pending, key=lambda row: (-len(terms & set(tokens(" ".join(alternatives(row))))),
+                                                   row.category != first.category))
+        group = related[:size - 1]
+        for row in group:
+            pending.remove(row)
+        yield (first, *group)
+
+
+def shortlist(store, run_id, group):
+    return {row.requirement_id: [span_summary(source, span) for source, span in
+            search(store, run_id, " ".join(alternatives(row)), top_k=2)] for row in group}
+
+
+def model_messages(group, hits, provider, incomplete):
     return messages(
         "Use a read-only tool or finish_assessment. Prefer exact implemented behavior and candidate "
-        "contribution over keyword mentions. Use search variants, inspect snippets, and check ownership "
-        "or measurement when relevant. Cite only observed IDs. Assess each alternative independently. "
+        "contribution over keyword mentions. Investigate unclear results using search variants, exact spans, "
+        "repo ownership or measurements. For each action name the relevant requirement IDs. Cite only spans "
+        "seen for that requirement. Finish with one result per ID and exact alternative label. "
         "Unknown if evidence is inaccessible, ambiguous or contradictory. Reserve not_found for "
         "completed searches. No eligibility inference from missing evidence.",
-        {"requirement": {**requirement.model_dump(mode="json"), "excerpt": provider.clean(requirement.excerpt),
-                         "label": provider.clean(requirement.label), "minimum": provider.clean(requirement.minimum),
-                         "alternatives": [provider.clean(label) for label in requirement.alternatives]},
-         "labels": [provider.clean(label) for label in alternatives(requirement)],
-         "incomplete_sources": incomplete},
+        {"criteria": [{"id": row.requirement_id, "excerpt": provider.clean(row.excerpt),
+                       "category": row.category, "operator": row.operator, "minimum": provider.clean(row.minimum),
+                       "labels": [provider.clean(label) for label in alternatives(row)],
+                       "local_hits": json.loads(clean_result(hits[row.requirement_id], provider))}
+                      for row in group], "incomplete_sources": incomplete},
     )
 
 
-def demo_turn(state: Investigation, requirement: Requirement, incomplete: bool) -> AIMessage:
+def demo_turn(state, requirement: Requirement, incomplete: bool) -> AIMessage:
     labels = alternatives(requirement)
     results = [item for message in state["messages"] if isinstance(message, ToolMessage)
                for item in json.loads(message.content)]
@@ -66,7 +89,9 @@ def demo_turn(state: Investigation, requirement: Requirement, incomplete: bool) 
                                           ownership=Ownership.SELF_REPORTED,
                                           rationale="The selected candidate source contains the criterion.",
                                           confidence="limited")
-            elif rows or incomplete or requirement.category == Category.ELIGIBILITY:
+            elif incomplete and not rows:
+                findings[label] = unknown("One or more selected sources are unavailable or incomplete.")
+            elif rows or requirement.category == Category.ELIGIBILITY:
                 findings[label] = unknown("Available evidence does not establish this criterion.")
             else:
                 findings[label] = Finding(status=Status.NOT_FOUND, rationale="No matching evidence was found.",
@@ -98,9 +123,12 @@ def validate_assessment(store, run, state, requirement, args, incomplete):
         positive = finding.status in {Status.DIRECT, Status.TRANSFERABLE} or finding.eligibility != "unknown"
         implementation = any(span.evidence_kind != Kind.OWNERSHIP or source.source_type == SourceType.CONFIRMATION
                              for source, span in substantive)
-        if ((positive and not (personal and implementation))
-                or (finding.status == Status.NOT_FOUND and (incomplete or not state["queries"]))):
-            status = unknown("The source does not establish candidate contribution, or the search was incomplete.")
+        if positive and not (personal and implementation):
+            status = unknown("The cited source does not establish the candidate's contribution.")
+        elif finding.status == Status.NOT_FOUND and incomplete:
+            status = unknown("One or more selected sources are unavailable or incomplete.")
+        elif finding.status == Status.NOT_FOUND and not state["queries"]:
+            status = unknown("The requirement's evidence search was incomplete.")
         else:
             ownership = Ownership.UNKNOWN
             if personal:
@@ -114,9 +142,20 @@ def validate_assessment(store, run, state, requirement, args, incomplete):
 
 def finish_schema():
     return {"type": "function", "function": {
-        "name": "finish_assessment", "description": "Record one structured finding per criterion alternative.",
-        "parameters": Assessment.model_json_schema(),
+        "name": "finish_assessment", "description": "Record a finding for every criterion ID and alternative.",
+        "parameters": BatchAssessment.model_json_schema(),
     }}
+
+
+def targeted_schema(schema, group):
+    function = schema["function"]
+    params = function["parameters"]
+    targets = {"type": "array", "minItems": 1, "maxItems": len(group),
+               "items": {"type": "string", "enum": [row.requirement_id for row in group]}}
+    return {**schema, "function": {**function, "parameters": {
+        **params, "properties": {**params.get("properties", {}), "requirement_ids": targets},
+        "required": [*params.get("required", []), "requirement_ids"],
+    }}}
 
 
 def clean_result(rows: list[dict], provider) -> str:

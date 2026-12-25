@@ -32,6 +32,7 @@ def test_checked_export_and_private_report(tmp_path, store, sample):
     assert span.span_id.encode() in result.report_md
     assert span.span_id.encode() not in result.docx
     if executable(settings):
+        assert result.pdf, result.warning
         assert len(PdfReader(BytesIO(result.pdf)).pages) == 1
     else:
         assert result.pdf is None and "unavailable" in result.warning

@@ -52,6 +52,7 @@ def export(store, profile, run, draft, settings) -> Artifacts:
         "run": run.model_dump(mode="json"), "draft": draft.model_dump(mode="json"),
         "sources": [source.model_dump(mode="json") for source in authorized_sources(store, run.run_id)],
         "spans": spans, "scores": asdict(score_run(store, run, draft)),
+        "model_attempts": store.model_attempts(run.run_id),
         "export": {"docx_sha256": digest(docx), "pdf_sha256": digest(pdf) if pdf else None,
                    "warning": warning},
     }

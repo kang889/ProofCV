@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import AsyncExitStack
 from time import monotonic
 
 from langchain_core.messages import ToolMessage
@@ -9,8 +10,10 @@ from proofcv.evidence import mcp_client
 from proofcv.evidence.index import authorized_sources
 from proofcv.schemas import Match, Run, SourceType, Status
 from proofcv.workflow.investigate import (
-    alternatives, clean_result, demo_turn, finish_schema, model_messages, unknown, validate_assessment,
+    BatchAssessment, alternatives, clean_result, demo_turn, finish_schema, groups_for, model_messages,
+    shortlist, targeted_schema, unknown, validate_assessment,
 )
+from proofcv.workflow.provider import ProviderError
 from proofcv.workflow.state import Investigation, WorkflowError
 
 FACTORS = {Status.DIRECT: 1, Status.TRANSFERABLE: 0.5, Status.UNKNOWN: 0, Status.NOT_FOUND: 0}
@@ -37,115 +40,231 @@ def combine(requirement, findings):
                  span_ids=tuple(dict.fromkeys(s for item in active for s in item.span_ids))[:8])
 
 
-def investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress):
+STOP_REASONS = {
+    "timeout": "The model provider timed out.",
+    "connection": "The model provider was unreachable.",
+    "rate_limit": "The model provider rate-limited this request.",
+    "authentication": "The model provider rejected the API key.",
+    "model_unavailable": "The configured model is unavailable.",
+    "model_budget": "The run reached its model-call budget.",
+    "tool_budget": "The run reached an evidence tool limit.",
+    "transport_unavailable": "The local evidence service was unavailable.",
+    "wall_time_limit": "The investigation reached its time limit.",
+    "invalid_assessment": "The model did not return an assessment for this criterion.",
+}
+RECOVERABLE = {"timeout", "connection", "rate_limit", "transport_unavailable", "wall_time_limit",
+               "invalid_assessment", "invalid_model_action", "invalid_output", "model_unavailable", "model_budget"}
+
+
+def investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress, started):
     settings = provider.settings
+    demo = settings.provider == "demo"
     allowed = {item["function"]["name"] for item in schemas}
 
     def current(state):
-        return state["requirements"][state["position"]]
+        return state["groups"][state["position"]]
 
-    def start_requirement(state):
-        return {"messages": model_messages(current(state), provider, incomplete), "seen": [], "queries": [],
-                "attempts": 0, "findings": {}, "reply": None, "stop_reason": ""}
+    def prepare(state):
+        group = current(state)
+        hits = {row.requirement_id: [] for row in group} if demo or state["halt"] else shortlist(store, run.run_id, group)
+        seen = {key: [item["span_id"] for item in rows] for key, rows in hits.items()}
+        trace = [{"requirement_id": key, "requirement_ids": [key], "shortlist": True, "span_ids": spans}
+                 for key, spans in seen.items() if spans]
+        return {"messages": model_messages(group, hits, provider, incomplete), "seen": seen,
+                "queries": {key: [] for key in seen}, "attempts": 0, "findings": {}, "reply": None,
+                "stop_reason": "", "trace": [*state["trace"], *trace]}
+
+    def finish(state, args):
+        group = current(state)
+        if demo:
+            raw = {group[0].requirement_id: args}
+        else:
+            try:
+                assessment = BatchAssessment.model_validate(args)
+            except ValueError:
+                return {"stop_reason": "invalid_assessment"}
+            raw = {key: result.model_dump() for key, result in assessment.criteria.items()}
+        findings = {}
+        for row in group:
+            key = row.requirement_id
+            if key not in raw:
+                continue
+            scope = {"seen": state["seen"][key], "queries": state["queries"][key]}
+            assessed = validate_assessment(store, run, scope, row, raw[key], incomplete)
+            if assessed:
+                findings[key] = {label: finding.model_copy(update={
+                    "rationale": provider.clean(finding.rationale), "gap": provider.clean(finding.gap),
+                }) for label, finding in assessed.items()}
+        return {"findings": findings, "stop_reason": "assessed" if findings else "invalid_assessment"}
 
     async def decide(state):
+        if state["halt"]:
+            return {"stop_reason": state["halt"]}
         if monotonic() >= deadline:
-            return {"stop_reason": "wall_time_limit"}
-        requirement = current(state)
-        if provider.client:
+            return {"stop_reason": "wall_time_limit", "halt": "wall_time_limit"}
+        group = current(state)
+        if demo:
+            reply = demo_turn(state, group[0], incomplete)
+        else:
             try:
                 async with asyncio.timeout_at(deadline):
-                    reply = await provider.turn([*schemas, finish_schema()], state["messages"])
-            except Exception:
-                return {"stop_reason": "model_unavailable"}
-        else:
-            reply = demo_turn(state, requirement, incomplete)
+                    reply = await provider.turn(
+                        [*(targeted_schema(tool, group) for tool in schemas), finish_schema()], state["messages"],
+                    )
+            except ProviderError as exc:
+                return {"stop_reason": exc.code, "halt": exc.code}
+            except TimeoutError:
+                return {"stop_reason": "wall_time_limit", "halt": "wall_time_limit"}
         calls = reply.tool_calls
-        if len(calls) != 1:
+        if len(calls) != 1 or not calls[0].get("id"):
             return {"stop_reason": "invalid_model_action"}
         action = calls[0]
         if action["name"] == "finish_assessment":
-            findings = validate_assessment(store, run, state, requirement, action["args"], incomplete)
-            return {"findings": findings, "stop_reason": "assessed" if findings else "invalid_assessment"}
+            return finish(state, action["args"])
         if action["name"] not in allowed:
             return {"stop_reason": "unauthorized_tool"}
-        if state["attempts"] >= settings.per_requirement or len(state["trace"]) - state["position"] >= settings.per_job:
-            return {"stop_reason": "tool_budget"}
         return {"reply": reply}
 
     async def use_tool(state):
         reply = state["reply"]
         tool = reply.tool_calls[0]
-        name, args = tool["name"], tool["args"]
+        name, args = tool["name"], dict(tool["args"])
+        group_keys = tuple(row.requirement_id for row in current(state))
+        requested = list(group_keys) if demo else args.pop("requirement_ids", None)
+        if not isinstance(requested, list) or not requested or any(
+            not isinstance(key, str) or key not in group_keys for key in requested
+        ):
+            return {"stop_reason": "invalid_model_action"}
+        targets = tuple(dict.fromkeys(requested))
+        if not store.claim_tool_attempt(run.run_id, targets, settings.per_job, settings.per_requirement):
+            return {"stop_reason": "tool_budget"}
+        started_tool = monotonic()
+        seen, queries = dict(state["seen"]), dict(state["queries"])
+        event = {"requirement_id": targets[0], "requirement_ids": targets, "action": name}
         try:
             async with asyncio.timeout_at(deadline):
                 rows = await mcp_client.call(session, name, args)
         except Exception:
-            return {"stop_reason": "transport_unavailable", "trace": [*state["trace"], {
-                "requirement_id": current(state).requirement_id, "action": name, "error": "transport_unavailable",
-            }]}
-        seen = [str(item["span_id"]) for item in rows if "span_id" in item]
-        query = args.get("query") if name == "search_evidence" else None
-        return {
-            "attempts": state["attempts"] + 1,
-            "seen": list(dict.fromkeys([*state["seen"], *seen])),
-            "queries": [*state["queries"], provider.clean(query)] if isinstance(query, str) else state["queries"],
-            "messages": [*state["messages"], reply, ToolMessage(content=clean_result(rows, provider),
-                                                               tool_call_id=tool["id"])],
-            "trace": [*state["trace"], {"requirement_id": current(state).requirement_id, "action": name,
-                                       "span_ids": seen, "error": next((row["error"] for row in rows
-                                                                       if "error" in row), None)}],
-        }
+            event.update(error="transport_unavailable", seconds=round(monotonic() - started_tool, 3))
+            return {"stop_reason": "transport_unavailable", "halt": "transport_unavailable",
+                    "trace": [*state["trace"], event]}
+        returned = [str(row["span_id"]) for row in rows if row.get("span_id")]
+        failure = next((row["error"] for row in rows if "error" in row), None)
+        query = args.get("query") if name in {"search_evidence", "get_measurement_evidence"} else None
+        if isinstance(query, str):
+            event["query"] = provider.clean(query)[:200]
+        for key in targets:
+            seen[key] = list(dict.fromkeys([*seen[key], *returned]))
+            if name == "search_evidence" and isinstance(query, str) and not failure:
+                queries[key] = [*queries[key], provider.clean(query)[:200]]
+        event.update(span_ids=returned, error=failure, seconds=round(monotonic() - started_tool, 3))
+        return {"attempts": state["attempts"] + 1, "seen": seen, "queries": queries,
+                "messages": [*state["messages"], reply, ToolMessage(content=clean_result(rows, provider),
+                                                                   tool_call_id=tool["id"])],
+                "trace": [*state["trace"], event]}
 
     async def record(state):
-        requirement = current(state)
-        reason = state["stop_reason"]
-        findings = state["findings"] or {label: unknown(reason.replace("_", " ").capitalize() + ".")
-                                         for label in alternatives(requirement)}
+        matches, pending, trace = list(state["matches"]), list(state["pending"]), list(state["trace"])
+        for row in current(state):
+            key = row.requirement_id
+            reason = state["stop_reason"]
+            findings = state["findings"].get(key)
+            if not findings:
+                reason = "invalid_assessment" if reason == "assessed" else reason
+                explanation = STOP_REASONS.get(reason, "The investigation could not assess this requirement.")
+                findings = {label: unknown(explanation) for label in alternatives(row)}
+                if reason in RECOVERABLE:
+                    pending.append(key)
+            matches.append(combine(row, findings))
+            trace.append({"requirement_id": key, "requirement_ids": [key], "stop": reason,
+                          "queries_tried": len(state["queries"][key])})
+        remaining = [row.requirement_id for group in state["groups"][state["position"] + 1:] for row in group]
+        store.save_run(result_run(run, provider, matches, trace, [*pending, *remaining], started))
         if on_progress:
-            on_progress(state["position"] + 1, len(state["requirements"]))
-        return {"position": state["position"] + 1, "matches": [*state["matches"], combine(requirement, findings)],
-                "trace": [*state["trace"], {"requirement_id": requirement.requirement_id, "stop": reason,
-                                           "queries_tried": len(state["queries"])}]}
+            on_progress(len(matches), len(run.requirements))
+        return {"position": state["position"] + 1, "matches": matches, "pending": pending, "trace": trace}
 
     return (StateGraph(Investigation)
-            .add_node("prepare", start_requirement).add_node("decide", decide)
+            .add_node("prepare", prepare).add_node("decide", decide)
             .add_node("tool", use_tool).add_node("record", record)
             .add_edge(START, "prepare").add_edge("prepare", "decide")
             .add_conditional_edges("decide", lambda state: "record" if state["stop_reason"] else "tool",
                                    ["record", "tool"])
             .add_conditional_edges("tool", lambda state: "record" if state["stop_reason"] else "decide",
                                    ["record", "decide"])
-            .add_conditional_edges("record", lambda state: END if state["position"] == len(state["requirements"])
+            .add_conditional_edges("record", lambda state: END if state["position"] == len(state["groups"])
                                    else "prepare", [END, "prepare"])
             .compile())
 
 
-async def investigate(store, run: Run, provider, on_progress=None) -> Run:
-    profile = store.profile()
+def result_run(run, provider, matches, trace, pending, started):
+    settings = provider.settings
+    previous = run.usage.get("investigation", {})
+    usage = provider.usage()
+    for key in ("model_calls", "input_tokens", "output_tokens", "model_seconds"):
+        if usage[key] is not None:
+            usage[key] += previous.get(key) or 0
+    usage["actual_models"] = sorted(set(usage["actual_models"]) | set(previous.get("actual_models", ())))
+    usage["seconds"] = round((previous.get("seconds") or 0) + monotonic() - started, 3)
+    usage["tool_calls"] = sum("action" in item for item in trace)
+    matches = {item.requirement_id: item for item in matches}
+    return run.model_copy(update={
+        "matches": tuple(matches[row.requirement_id] for row in run.requirements if row.requirement_id in matches),
+        "trace": tuple(trace), "status": "investigated", "pending_requirements": tuple(dict.fromkeys(pending)),
+        "budgets": {**run.budgets, "per_requirement": settings.per_requirement, "per_job": settings.per_job,
+                    "wall_seconds": settings.wall_seconds, "investigation_calls": settings.investigation_calls,
+                    "model_calls": settings.model_calls, "max_output_tokens_per_call": settings.max_output_tokens},
+        "usage": {**run.usage, "investigation": usage},
+    })
+
+
+async def investigate(store, run: Run, provider, on_progress=None, *, resume=False, group_size=4) -> Run:
+    profile = store.candidate()
     if profile is None or profile.version != run.profile_version:
         raise WorkflowError("The profile changed. Extract requirements again against the current sources.")
     if not run.requirements or not all(row.user_reviewed for row in run.requirements):
         raise WorkflowError("Confirm the extracted requirements before investigating.")
     if run.model != provider.identity:
         raise WorkflowError("The provider changed. Extract requirements again.")
+    if provider.settings.provider_error or (provider.settings.provider == "openai" and provider.client is None):
+        raise WorkflowError(provider.settings.provider_error or "The live provider is unavailable.")
+    if resume and (not run.pending_requirements or run.investigation_resumes >= 1):
+        raise WorkflowError("This run has no remaining retry for incomplete requirements.")
     started = monotonic()
     deadline = started + provider.settings.wall_seconds
+    groups = run.requirements
+    previous = []
+    if resume:
+        groups = tuple(row for row in groups if row.requirement_id in run.pending_requirements)
+        previous = [item for item in run.matches if item.requirement_id not in run.pending_requirements]
+        run = run.model_copy(update={"investigation_resumes": run.investigation_resumes + 1})
+        store.save_run(run)
+    provider.attach_budget(store, run.run_id, "investigation")
     sources = authorized_sources(store, run.run_id)
     incomplete = any(s.notice or s.access_state != "ok" for s in sources
                      if s.source_type not in {SourceType.JOB, SourceType.REFERENCE})
-    async with mcp_client.connect(store, run.run_id) as (session, schemas):
-        graph = investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress)
+    stack = AsyncExitStack()
+    try:
+        session, schemas = await stack.enter_async_context(mcp_client.connect(store, run.run_id))
+    except (OSError, TimeoutError, ExceptionGroup):
+        observed = store.load_run(run.run_id)
+        base = observed[0] if observed and observed[0].status == "investigated" else run
+        retained = {item.requirement_id: item for item in base.matches}
+        pending = list(base.pending_requirements)
+        for row in groups:
+            if row.requirement_id not in retained:
+                retained[row.requirement_id] = combine(row, {
+                    label: unknown(STOP_REASONS["transport_unavailable"]) for label in alternatives(row)
+                })
+                pending.append(row.requirement_id)
+        await stack.aclose()
+        return result_run(run, provider, list(retained.values()), list(base.trace), pending, started)
+    async with stack:
+        graph = investigation_graph(store, run, provider, session, schemas, deadline, incomplete, on_progress, started)
+        size = 1 if provider.settings.provider == "demo" else group_size
         with tracing_context(enabled=False):
-            result = await graph.ainvoke(
-                {"requirements": run.requirements, "position": 0, "matches": [], "trace": []},
-                config={"recursion_limit": 400},
-            )
-    return run.model_copy(update={
-        "matches": tuple(result["matches"]), "trace": tuple(result["trace"]), "status": "investigated",
-        "budgets": {"per_requirement": provider.settings.per_requirement, "per_job": provider.settings.per_job,
-                    "wall_seconds": provider.settings.wall_seconds,
-                    "max_output_tokens_per_call": provider.settings.max_output_tokens},
-        "usage": {**run.usage, "investigation": {**provider.usage(), "seconds": round(monotonic() - started, 3),
-                  "tool_calls": sum("action" in item for item in result["trace"])}},
-    })
+            result = await graph.ainvoke({
+                "groups": tuple(groups_for(groups, size)), "position": 0, "matches": previous,
+                "trace": list(run.trace), "pending": [], "halt": "",
+            }, config={"recursion_limit": 400})
+    return result_run(run, provider, result["matches"], result["trace"], result["pending"], started)
