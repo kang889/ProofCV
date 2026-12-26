@@ -1,7 +1,7 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from proofcv.schemas import Category, Draft, Match, Requirement, Run, SourceType, Status, Verdict
+from proofcv.schemas import AssessmentType, Category, Draft, Match, Requirement, Run, SourceType, Status, Verdict
 from proofcv.evidence.index import read_span
 from proofcv.workflow.graph import FACTORS
 
@@ -19,7 +19,13 @@ class Scores:
     eligibility: dict[str, str]
 
 
-def weight(requirement: Requirement) -> int:
+def weight(requirement: Requirement, score_policy: str = "1") -> int:
+    if score_policy == "resume-evidence-v2":
+        # R10: only demonstrable qualifications at required/preferred priority earn points.
+        if requirement.assessment_type != AssessmentType.QUALIFICATION:
+            return 0
+        return 2 if requirement.category == Category.REQUIRED else \
+            1 if requirement.category == Category.PREFERRED else 0
     if requirement.category == Category.REQUIRED:
         return 2
     if requirement.category == Category.PREFERRED:
@@ -89,6 +95,48 @@ PRIORITY_LABELS = {Category.REQUIRED: "Required", Category.PREFERRED: "Preferred
                    Category.ELIGIBILITY: "Eligibility"}
 ELIGIBILITY_LABELS = {"met": "Met", "not met": "Not met", "unknown": "Not established"}
 
+# R10 §5: qualitative verdicts by assessment type mapped deterministically from the model status.
+BEHAVIORAL_LABELS = {Status.DIRECT: "Supporting evidence", Status.TRANSFERABLE: "Limited evidence",
+                     Status.NOT_FOUND: "Not established", Status.UNKNOWN: "Not established"}
+PREFERENCE_LABELS = {Status.DIRECT: "Self-reported", Status.TRANSFERABLE: "Needs confirmation",
+                     Status.NOT_FOUND: "Needs confirmation", Status.UNKNOWN: "Needs confirmation"}
+
+# R10 groups used by the Results view to place a row under the right section.
+GROUP_QUALIFICATION = "qualification"
+GROUP_BEHAVIORAL = "behavioral"
+GROUP_PREFERENCE = "preference"
+GROUP_OTHER = "other"
+
+
+def r10_group(row: "RubricRow") -> str:
+    kind = row.assessment_type
+    if kind == AssessmentType.BEHAVIORAL:
+        return GROUP_BEHAVIORAL
+    if kind == AssessmentType.PREFERENCE:
+        return GROUP_PREFERENCE
+    if kind == AssessmentType.QUALIFICATION and row.scored:
+        return GROUP_QUALIFICATION
+    return GROUP_OTHER
+
+
+def _qualitative_assessment(assessment_type, match, is_pending) -> str:
+    # Input: type + match + pending flag | Action: readable qualitative verdict for an unscored R10
+    # row | Output: label string. Eligibility absence is never "Not met".
+    if is_pending or match is None:
+        return "Pending"
+    status = match.status
+    if assessment_type == AssessmentType.BEHAVIORAL:
+        return BEHAVIORAL_LABELS[status]
+    if assessment_type == AssessmentType.PREFERENCE:
+        if status == Status.DIRECT and match.gap == "negated":
+            return "Self-reported — not this preference"
+        return PREFERENCE_LABELS[status]
+    if assessment_type == AssessmentType.ELIGIBILITY:
+        return ELIGIBILITY_LABELS[match.eligibility]
+    if assessment_type == AssessmentType.MIXED_UNSCORED:
+        return "Needs clarification"
+    return "Not scored"
+
 
 @dataclass(frozen=True)
 class RubricRow:
@@ -98,10 +146,11 @@ class RubricRow:
     category: Category
     max_points: int         # 0 for eligibility and non-scored rows
     earned: float | None    # None when pending (not yet assessed)
-    assessment: str         # Met / Partial / Not evidenced / Unclear evidence / Pending / Not scored / eligibility word
+    assessment: str         # Met / Partial / Not evidenced / qualitative verdict / Pending / N/A word
     pending: bool
     scored: bool            # participates in the overall denominator
     eligibility: str = ""   # met / not met / unknown, eligibility rows only
+    assessment_type: AssessmentType | None = None   # R10 classification for grouping/labels
 
 
 @dataclass(frozen=True)
@@ -126,10 +175,12 @@ def score_string(row: RubricRow) -> str:
     return f"{earned}/{row.max_points}"
 
 
-# Input: requirements, matches, pending requirement IDs | Action: one canonical pass producing the
-# deduped per-criterion rubric and the overall resume-match score | Output: RubricResult (R9.3)
+# Input: requirements, matches, pending requirement IDs, score_policy | Action: one canonical pass
+# producing the deduped per-criterion rubric and the overall resume-match score | Output: RubricResult.
+# Policy "resume-evidence-v2" (R10) scores only qualification + required/preferred; "1" is R9/legacy.
 def rubric_rows(requirements: tuple[Requirement, ...], matches: tuple[Match, ...],
-                pending_ids=frozenset()) -> RubricResult:
+                pending_ids=frozenset(), *, score_policy: str = "1") -> RubricResult:
+    r10 = score_policy == "resume-evidence-v2"
     by_id = {match.requirement_id: match for match in matches}
     groups: dict = {}
     order: list = []
@@ -137,10 +188,12 @@ def rubric_rows(requirements: tuple[Requirement, ...], matches: tuple[Match, ...
         labels = row.alternatives if row.operator != "single" else (row.label,)
         key = (row.category == Category.ELIGIBILITY, row.operator,
                tuple(sorted(label.strip().casefold() for label in labels)))
+        if r10:
+            key = (*key, row.assessment_type)   # R10 keeps distinct types as distinct rows
         if key not in groups:
             order.append(key)
             groups[key] = row
-        elif weight(row) > weight(groups[key]):
+        elif weight(row, score_policy) > weight(groups[key], score_policy):
             groups[key] = row
     rows: list[RubricRow] = []
     counts: Counter = Counter()
@@ -153,24 +206,22 @@ def rubric_rows(requirements: tuple[Requirement, ...], matches: tuple[Match, ...
         row = groups[key]
         match = by_id.get(row.requirement_id)
         is_pending = row.requirement_id in pending_ids
-        if row.category == Category.ELIGIBILITY:
-            state = match.eligibility if match and not is_pending else "unknown"
+        units = weight(row, score_policy)
+        if units == 0:
+            # Non-scored row: eligibility, responsibility/learning, or any R10 non-qualification type.
+            assessment = _unscored_assessment(row, match, is_pending, r10)
+            eligibility = (match.eligibility if match and not is_pending else "unknown") \
+                if row.category == Category.ELIGIBILITY else ""
             rows.append(RubricRow(row.requirement_id, row.label, PRIORITY_LABELS[row.category], row.category,
-                                  0, None, "Pending" if is_pending else ELIGIBILITY_LABELS[state],
-                                  is_pending, False, eligibility=state))
-            pending_count += is_pending
-            continue
-        units = weight(row)
-        if units == 0:  # non-scored responsibilities / learning outcomes
-            rows.append(RubricRow(row.requirement_id, row.label, PRIORITY_LABELS[row.category], row.category,
-                                  0, None, "Pending" if is_pending else "Not scored", is_pending, False))
+                                  0, None, assessment, is_pending, False, eligibility=eligibility,
+                                  assessment_type=row.assessment_type))
             pending_count += is_pending
             continue
         maximum += units
         scored_total += 1
         if is_pending or match is None:
             rows.append(RubricRow(row.requirement_id, row.label, PRIORITY_LABELS[row.category], row.category,
-                                  units, None, "Pending", True, True))
+                                  units, None, "Pending", True, True, assessment_type=row.assessment_type))
             counts["Pending"] += 1
             pending_count += 1
             any_pending_scored = True
@@ -181,7 +232,22 @@ def rubric_rows(requirements: tuple[Requirement, ...], matches: tuple[Match, ...
         counts[assessment] += 1
         assessed += 1
         rows.append(RubricRow(row.requirement_id, row.label, PRIORITY_LABELS[row.category], row.category,
-                              units, points, assessment, False, True))
-    overall = None if any_pending_scored or maximum == 0 else round(100 * earned_total / maximum, 1)
+                              units, points, assessment, False, True, assessment_type=row.assessment_type))
+    # A pending classification (unscored) also withholds the headline in R10 (§6), since an
+    # unresolved type could still turn out to be a scored qualification.
+    withhold = any_pending_scored or (r10 and pending_count > 0)
+    overall = None if withhold or maximum == 0 else round(100 * earned_total / maximum, 1)
     return RubricResult(tuple(rows), earned_total, maximum, overall, dict(counts),
                         pending_count, assessed, scored_total)
+
+
+def _unscored_assessment(row, match, is_pending, r10) -> str:
+    if row.category == Category.ELIGIBILITY:
+        if r10:
+            return _qualitative_assessment(AssessmentType.ELIGIBILITY, match, is_pending)
+        state = match.eligibility if match and not is_pending else "unknown"
+        return "Pending" if is_pending else ELIGIBILITY_LABELS[state]
+    if r10 and row.assessment_type in (AssessmentType.BEHAVIORAL, AssessmentType.PREFERENCE,
+                                       AssessmentType.MIXED_UNSCORED):
+        return _qualitative_assessment(row.assessment_type, match, is_pending)
+    return "Pending" if is_pending else "Not scored"

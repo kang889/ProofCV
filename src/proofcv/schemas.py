@@ -75,6 +75,16 @@ class Category(StrEnum):
     ELIGIBILITY = "eligibility"
 
 
+class AssessmentType(StrEnum):
+    # R10: how a criterion is assessed, independent of required/preferred priority.
+    QUALIFICATION = "qualification"      # demonstrable skill/knowledge/experience; scored
+    BEHAVIORAL = "behavioral"            # past action / work style; qualitative
+    PREFERENCE = "preference"            # motivation / interest / comfort; qualitative
+    ELIGIBILITY = "eligibility"          # objective application condition
+    CONTEXT = "context"                  # duty / learning outcome, not a stated requirement
+    MIXED_UNSCORED = "mixed_unscored"    # inseparable mixed-type group or genuine ambiguity
+
+
 class Criterion(Record):
     excerpt: str = Field(min_length=1, max_length=20_000)
     label: str = Field(min_length=1, max_length=180)
@@ -83,6 +93,9 @@ class Criterion(Record):
     alternatives: tuple[str, ...] = Field(default=(), max_length=8)
     minimum: str = ""
     priority: Literal["standard", "high", "ambiguous"] = "standard"
+    # R10: nullable so legacy rows (score_policy "1") keep their meaning; new grade rows set it.
+    assessment_type: AssessmentType | None = None
+    classification_reason: str = Field(default="", max_length=400)
 
 
 class Requirement(Criterion):

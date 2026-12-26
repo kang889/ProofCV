@@ -65,7 +65,7 @@ def test_demo_grade_journey_reaches_results(store, monkeypatch):
     assert app.session_state["stage"] == "Results"
     assert any(m.label == "Resume match" for m in app.metric)
     assert app.dataframe, "expected a selectable rubric table"
-    assert any("Job requirements" in s.value for s in app.subheader)
+    assert any("Skills and experience" in s.value for s in app.subheader)   # R10 scored group
     # Eligibility and non-scored criteria are shown separately.
     assert any("Eligibility and other criteria" in s.value for s in app.subheader)
 
@@ -81,3 +81,28 @@ def test_results_filter_does_not_error(store, monkeypatch):
     required_filter.set_value("Required").run(timeout=30)
     assert not app.exception
     assert app.session_state["stage"] == "Results"
+
+
+R10_POSTING = "\n".join([
+    "Requirements",
+    "Required: Knowledge of SQL",
+    "Required: Self-motivated and takes initiative",
+    "Required: Comfortable in a startup environment",
+    "Eligibility: Currently enrolled as an undergraduate",
+])
+
+
+def test_r10_results_show_separate_behavioral_and_preference_groups(store, monkeypatch):
+    _settings(store, monkeypatch)
+    _seed_resume(store)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
+    app.text_area(key="grade-job-input").set_value(R10_POSTING).run(timeout=30)
+    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    assert not app.exception and app.session_state["stage"] == "Results"
+    subheaders = {s.value for s in app.subheader}
+    assert "Skills and experience" in subheaders
+    assert "Behavioral competencies" in subheaders
+    assert "Motivation and working preferences" in subheaders
+    assert "Eligibility and other criteria" in subheaders
+    # The qualitative groups are shown and never block the headline metric.
+    assert any(m.label == "Resume match" for m in app.metric)

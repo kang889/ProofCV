@@ -24,10 +24,10 @@ def run_grade_journey(store, settings, resume_source_id, job_text, job_source_id
     try:
         with status:
             st.write("Reading resume and building the job rubric…")
-            run = asyncio.run(start_grade(store, settings, resume_source_id, job_text,
-                                          job_source_id=job_source_id))
             snapshot = resume_snapshot(store, resume_source_id)
             provider = application_provider(settings, snapshot)
+            run = asyncio.run(start_grade(store, settings, resume_source_id, job_text,
+                                          job_source_id=job_source_id, provider=provider))
             if provider.identity != run.model:
                 raise WorkflowError("The configured model changed. Try analysing again.")
             total = len(run.requirements)
@@ -110,17 +110,21 @@ def results_view(store, settings, run, posting):
         if st.button("Go to inputs"):
             go("Inputs")
         return
-    result = rubric_rows(run.requirements, run.matches, set(run.pending_requirements))
+    policy = run.score_policy
+    r10 = policy == "resume-evidence-v2"
+    result = rubric_rows(run.requirements, run.matches, set(run.pending_requirements), score_policy=policy)
 
-    # 1. Prominent Resume match headline + points + counts (R9.4).
+    # 1. Prominent Resume match headline + points + counts (R9.4 / R10.4).
     headline, points = st.columns([1, 2], vertical_alignment="center")
     with headline:
         if result.overall is None:
-            st.metric("Resume match", "Pending")
+            st.metric("Resume match", "Pending" if result.scored_total else "N/A")
         else:
             st.metric("Resume match", f"{result.overall:.1f}%")
     with points:
-        if result.pending:
+        if result.scored_total == 0:
+            st.write("**No numerically assessed qualifications** in this posting.")
+        elif result.pending:
             st.write(f"**{result.assessed} of {result.scored_total} requirements assessed** · "
                      f"{result.earned:g} of {result.maximum} points so far (partial).")
         else:
@@ -129,8 +133,13 @@ def results_view(store, settings, run, posting):
         counts = " · ".join(f"{name} {n}" for name, n in result.counts.items())
         if counts:
             st.caption(counts)
-    st.caption("Resume match reflects only what this resume states against the pasted posting. "
-               "It is not an employer ATS score or interview prediction.")
+    if r10:
+        st.caption("Based only on demonstrable qualifications; behavioral, preference and eligibility requirements "
+                   "are shown separately and don't affect this score. Not an employer ATS score or interview "
+                   "prediction.")
+    else:
+        st.caption("Previous scoring policy. Resume match reflects only what this resume states against the pasted "
+                   "posting. It is not an employer ATS score or interview prediction.")
     if result.pending:
         st.warning(f"{result.pending} requirement(s) are still Pending. The score appears once every "
                    "scored requirement is assessed.")
@@ -138,44 +147,20 @@ def results_view(store, settings, run, posting):
         if st.button("Retry unfinished requirements", disabled=bool(problem)):
             _retry(store, settings, run)
 
-    scored = [row for row in result.rows if row.scored]
-    extra = [row for row in result.rows if not row.scored]
-
-    # 2. Full-width rubric table with single-row selection (R9.4).
-    st.subheader("Job requirements")
-    choices = ["All", "Required", "Preferred"]
-    chosen_filter = st.radio("Show", choices, horizontal=True, label_visibility="collapsed",
-                             key=f"grade-filter-{run.run_id}")
-    visible = [row for row in scored if chosen_filter == "All" or row.priority == chosen_filter]
-    if not visible:
-        st.info("No requirements match this filter.")
-        selected = None
+    if r10:
+        selected = _r10_sections(store, run, result)
     else:
-        table = [{"Requirement": row.label, "Priority": row.priority, "Assessment": row.assessment,
-                  "Score": score_string(row)} for row in visible]
-        event = st.dataframe(table, width="stretch", hide_index=True, on_select="rerun",
-                             selection_mode="single-row",
-                             column_config={"Score": st.column_config.TextColumn(width="small")},
-                             key=f"grade-grid-{run.run_id}-{chosen_filter}")
-        rows = event.get("selection", {}).get("rows", []) if hasattr(event, "get") else []
-        index = rows[0] if rows and rows[0] < len(visible) else 0
-        selected = visible[index]
-
-    # 3. One compact selected-requirement detail directly under the table (R9.4).
+        selected = _legacy_sections(run, result)
     if selected is not None:
         _detail(store, run, selected)
 
-    if extra:
-        with st.container():
-            st.subheader("Eligibility and other criteria")
-            for row in extra:
-                label = row.assessment if row.category.value == "eligibility" else "Not scored"
-                st.write(f"**{row.label}** · {row.priority} · {label}")
-
     with st.expander("How it was assessed"):
         usage = run.usage.get("grading", {})
+        st.write(f"Policy · {policy}")
         st.write(f"Model grading calls · {usage.get('grade_batches', 0)}")
         st.write(f"Resume evidence follow-up tool calls · {usage.get('tool_calls', 0)}")
+        excluded = len([r for r in result.rows if not r.scored])
+        st.write(f"Non-scored requirements (behavioral / preference / eligibility / context) · {excluded}")
         st.caption("Your resume evidence was read locally over a scoped evidence service. No external sources "
                    "were used.")
         if usage.get("error"):
@@ -187,6 +172,76 @@ def results_view(store, settings, run, posting):
         go("Inputs")
 
 
+def _legacy_sections(run, result):
+    # R9 layout: scored rubric table + filter, eligibility/other grouped below.
+    scored = [row for row in result.rows if row.scored]
+    extra = [row for row in result.rows if not row.scored]
+    st.subheader("Job requirements")
+    selected = _requirement_table(run, scored, "legacy")
+    if extra:
+        st.subheader("Eligibility and other criteria")
+        for row in extra:
+            label = row.assessment if row.category.value == "eligibility" else "Not scored"
+            st.write(f"**{row.label}** · {row.priority} · {label}")
+    return selected
+
+
+def _r10_sections(store, run, result):
+    # R10.4: Skills and experience (scored) + separate behavioral / preference / other groups.
+    from proofcv.workflow.scoring import (GROUP_BEHAVIORAL, GROUP_OTHER, GROUP_PREFERENCE,
+                                          GROUP_QUALIFICATION, r10_group)
+    buckets = {GROUP_QUALIFICATION: [], GROUP_BEHAVIORAL: [], GROUP_PREFERENCE: [], GROUP_OTHER: []}
+    for row in result.rows:
+        buckets[r10_group(row)].append(row)
+    st.subheader("Skills and experience")
+    selected = _requirement_table(run, buckets[GROUP_QUALIFICATION], "quals", scored=True)
+    picked = [selected] if selected is not None else []
+    for title, group in (("Behavioral competencies", GROUP_BEHAVIORAL),
+                         ("Motivation and working preferences", GROUP_PREFERENCE),
+                         ("Eligibility and other criteria", GROUP_OTHER)):
+        rows = buckets[group]
+        if not rows:
+            continue
+        st.subheader(title)
+        chosen = _requirement_table(run, rows, group, scored=False)
+        if chosen is not None:
+            picked.append(chosen)
+    # One shared detail: prefer the qualification selection, else the last clicked group.
+    return picked[0] if picked else None
+
+
+def _requirement_table(run, rows, key, *, scored=True):
+    if not rows:
+        st.info("No requirements in this group.")
+        return None
+    visible = rows
+    if scored:
+        choices = ["All", "Required", "Preferred"]
+        chosen_filter = st.radio("Show", choices, horizontal=True, label_visibility="collapsed",
+                                 key=f"grade-filter-{run.run_id}-{key}")
+        visible = [row for row in rows if chosen_filter == "All" or row.priority == chosen_filter]
+        key = f"{key}-{chosen_filter}"
+        if not visible:
+            st.info("No requirements match this filter.")
+            return None
+    if scored:
+        table = [{"Requirement": row.label, "Priority": row.priority, "Assessment": row.assessment,
+                  "Score": score_string(row)} for row in visible]
+        column_config = {"Score": st.column_config.TextColumn(width="small")}
+    else:
+        table = [{"Requirement": row.label, "Priority": row.priority, "Assessment": row.assessment}
+                 for row in visible]
+        column_config = None
+    event = st.dataframe(table, width="stretch", hide_index=True, on_select="rerun",
+                         selection_mode="single-row", column_config=column_config,
+                         key=f"grade-grid-{run.run_id}-{key}")
+    selected_rows = event.get("selection", {}).get("rows", []) if hasattr(event, "get") else []
+    if not selected_rows:
+        return None
+    index = selected_rows[0] if selected_rows[0] < len(visible) else 0
+    return visible[index]
+
+
 def _detail(store, run, row):
     st.subheader("Selected requirement")
     requirement = next((r for r in run.requirements if r.requirement_id == row.requirement_id), None)
@@ -196,7 +251,10 @@ def _detail(store, run, row):
         return
     st.markdown(f"**{requirement.label}**")
     st.text(requirement.excerpt, width="stretch")
-    st.write(f"{row.priority} · {row.assessment} · {score_string(row)}")
+    if row.scored:
+        st.write(f"{row.priority} · {row.assessment} · {score_string(row)}")
+    else:
+        st.write(f"{row.priority} · {row.assessment}")
     if match is not None:
         if row.pending:
             st.caption("Pending · not yet assessed.")
