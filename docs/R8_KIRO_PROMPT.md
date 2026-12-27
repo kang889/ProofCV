@@ -1,5 +1,7 @@
 # Final Kiro implementation prompt — ProofCV R8
 
+> **Archived prompt. Do not execute for current work.** See the [R11 contract](R11_MVP.md) and [current Kiro/Codex prompt](R11_KIRO_PROMPT.md).
+
 Copy this prompt into Kiro from the current ProofCV repository root after pulling the R8 documentation.
 
 ```text

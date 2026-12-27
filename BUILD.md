@@ -1,6 +1,28 @@
-# ProofCV — implementation contract (v0.2 direction)
+# ProofCV — build order
 
-Status: approved direction. Baseline v0.1 implementation and real results are recorded in [PROGRESS.md](PROGRESS.md); R1–R3 intake and R4 extraction/recovery are implemented; R5 official-provider migration now has a passing minimal and two passing small live runs, while the 17-criterion scale gate remains pending. R6 [frontend redesign](docs/UX.md#r6--evidence-investigation-workspace-approved-pending) and [downloadable agent/skill distribution](docs/DISTRIBUTION.md) are implemented with release/visual gaps recorded in PROGRESS. R7 [investigation reliability](docs/INVESTIGATION_RELIABILITY.md) has reported offline implementation and tests; live scale remains pending. R8 offline implementation was reported; live scale still did not complete. **Implemented R9 baseline: [simplified resume grader](docs/R9_RESUME_GRADER.md)** — replaces the primary investigation/drafting workflow with a bounded agentic resume-only grading workflow using real LangGraph and local MCP; the prior no-MCP R9 plan is superseded. R10 is the current approved amendment; follow [R10 assessment policy](docs/R10_ASSESSMENT_POLICY.md) and [R10 prompt](docs/R10_KIRO_PROMPT.md). R9 supersedes incompatible older product/agent/export gates; those sections are historical. This document preserves core evidence/privacy/scoring invariants and historical agent/export design; follow R10 for the current amendment and R9 for retained baseline invariants. All performance and evaluation targets below are proposed gates, not achieved results. Decisions are based on the linked primary documentation, research, and working open-source references. Project-specific choices (weights, limits, theme, thresholds) are explicit hypotheses to validate, not externally established hiring rules.
+**Current plan · R11.** The product is a local resume assessment with an optional evidence and revision workflow. The existing R10 grading path is the starting point. R11 is specified here, not yet delivered. Check [PROGRESS](PROGRESS.md) for actual gates.
+
+## Start here
+
+1. Read [agent instructions](AGENTS.md), the development skill and [MVP contract](docs/R11_MVP.md). Use [Kiro/Codex handoff](docs/R11_KIRO_PROMPT.md) to start.
+2. Map every change to [source-to-code references](docs/R11_SOURCES.md), [screen behavior](docs/UX.md#r11-screens) and [acceptance cases](docs/EVALUATION.md#r11-acceptance). Confirm the code still matches the referenced baseline before editing.
+3. Keep [R10 assessment](docs/R10_ASSESSMENT_POLICY.md) and [R9 transport](docs/R9_RESUME_GRADER.md) as compatible foundations. R11 overrides conflicting workflow, UI and scope text. Do not execute earlier prompts. Preserve historical data, privacy and budget safeguards.
+
+| Gate | Deliverable | Proof required |
+|---|---|---|
+| P0 | Complete, recoverable rubric and safe model packets | Missing decisions withhold the total. Retry repairs only affected rows. |
+| P1 | Durable, isolated grade and improvement records | Restart or second tab cannot duplicate calls, reset allowance or mix evidence. |
+| P2 | Explicit public source selection and versioned import | No access without consent. Revocation blocks dependent changes. |
+| P3 | Bounded model-directed evidence search via real MCP | Tool choice and result, clarification, skip and practice paths are observable. |
+| P4 | Cited proposals, verification and complete preview | Unsupported claims blocked. Editing invalidates approval. |
+| P5 | Checked document and separate frozen-rubric grade | Actual exported text drives comparison. Original remains unchanged. |
+| P6 | Reproducible two-screen demo and failure recovery | Both synthetic paths and impacted tests pass. Record browser, conversion and live status separately. |
+
+Build the UI and tests with each gate. The default path always ends in a useful rubric without requiring portfolio access. No new dependencies, provider migration, paid testing or publication implied.
+
+## Earlier implementation history
+
+All numbered sections and iteration gates below reflect past plans. Reuse their compatible code, references and recorded constraints only. The earlier P0–P5 labels do not track R11.
 
 ## 1. Product and scope
 
@@ -300,8 +322,8 @@ Use a synthetic candidate and job with Python OR C++, PyTorch, agentic capabilit
 
 
 ## R9 — amended bounded agentic resume grader (implemented baseline)
-Read [R9 authoritative implementation contract](docs/R9_RESUME_GRADER.md) and [amended Kiro prompt](docs/R9_KIRO_PROMPT.md). User uploads PDF/DOCX resume, pastes posting and clicks Analyse once; local parse, structured rubric, scoped bulk resume evidence over actual local MCP, bounded structured grading with optional single model-selected exact-context MCP follow-up, deterministic per-row and overall score, rubric-first Results. Compile a grade-specific LangGraph StateGraph using existing LangChain provider, MCP FastMCP/stdio and version pins. No legacy iterative investigation, external sources, mandatory confirmation, draft/export, repeated line editing or competing wizard. Target 3–5 model calls for typical 24 criteria, not measured; separate real local tool calls from attempted model calls. Score selected resume only, eligibility and unscored criteria separate, pending not zero. Every user-reachable screen/state must meet R9 §6 layout and actual visual/keyboard/reflow gates, not just Results. G1–G10 link original sources and existing code. Offline-first focused tests, zero new paid authorization, preserve historical ledger; no added dependencies or unrelated tests. R9.1–R9.4 supersede earlier primary flow and live/export gates, not prior measured results.
+Read [R9 authoritative implementation contract](docs/R9_RESUME_GRADER.md) and [amended Kiro prompt](docs/R9_KIRO_PROMPT.md). User uploads PDF/DOCX resume, pastes posting and clicks Analyse once; local parse, structured rubric, scoped bulk resume evidence over actual local MCP, bounded structured grading with optional single model-selected exact-context MCP follow-up, deterministic per-row and overall score, rubric-first Results. Compile a grade-specific LangGraph StateGraph using existing LangChain provider, MCP FastMCP/stdio and version pins. No legacy iterative investigation, external sources, mandatory confirmation, draft/export, repeated line editing or competing wizard. Target 3–5 model calls for typical 24 criteria, not measured; separate real local tool calls from attempted model calls. Score selected resume only, eligibility and unscored criteria separate, pending not zero. Every user-reachable screen/state must meet R9 `6 layout and actual visual/keyboard/reflow gates, not just Results. G1–G10 link original sources and existing code. Offline-first focused tests, zero new paid authorization, preserve historical ledger; no added dependencies or unrelated tests. R9.1–R9.4 supersede earlier primary flow and live/export gates, not prior measured results.
 
 
-## R10 — evidence-appropriate assessment (current approved, implementation pending)
+## R10 — evidence-appropriate assessment (offline baseline)
 [R10 assessment policy](docs/R10_ASSESSMENT_POLICY.md) and [R10 prompt](docs/R10_KIRO_PROMPT.md) amend the existing R9 flow, which remains intact. Add independent assessment_type vs employer priority; strict structured job-only classification with exact complete source anchors, split mixed independent clauses, preserve mixed OR/ambiguity without misleading numerical penalty. Same batch AI grading with appropriate evidence rules and real MCP; score only demonstrable qualifications, qualitative behavioral and motivation/preferences separately, separate eligibility/context. Stored old scores keep policy version, pending classification/scored rows withhold score, zero assessable qualifications N/A. Reuse existing Criterion, Requirement, EnrichmentWire, local segment/normalize, Provider.structured/turn, grade_graph, scorer, _detail and native Streamlit tables. A1–A8 source ledger; no extra page or architecture, no new deps, only focused offline tests, no paid tests. R10 supersedes incompatible R9 extraction/scoring/view instructions only.
