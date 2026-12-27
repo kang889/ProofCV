@@ -134,3 +134,8 @@ def test_r11_results_offer_improvement_and_start_session(store, monkeypatch):
                 grades.append(r.run_id)
     assert grades, "an improvement session should be created"
     assert any("Add evidence" in str(getattr(e, "label", "")) for e in app.expander)
+    # P2: both portfolio (URL or text) and GitHub repository selection controls are present.
+    labels = {getattr(i, "label", "") for i in app.text_input}
+    assert any("Portfolio URL" in label for label in labels)
+    assert any("GitHub repository" in label for label in labels)
+    assert any(b.label == "Add GitHub repository" for b in app.button)

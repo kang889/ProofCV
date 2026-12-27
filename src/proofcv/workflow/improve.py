@@ -12,15 +12,19 @@ from proofcv.evidence import mcp_client
 from proofcv.evidence.index import read_span, source_spans
 from proofcv.ingest.profile import add_document
 from proofcv.schemas import (
-    Claim, Draft, GapDecision, GapState, ImprovementSession, ProposedChange, Requirement,
+    Claim, Draft, GapDecision, GapState, ImprovementSession, Ownership, ProposedChange, Requirement,
     ReviewChoice, Run, SourceType, Status, Verdict, digest, new_id,
 )
 from proofcv.workflow.grade import authorized_ids, resume_snapshot, run_grade
-from proofcv.workflow.investigate import alternatives
 from proofcv.workflow.scoring import rubric_rows
 from proofcv.workflow.service import provider_for
 from proofcv.workflow.state import WorkflowError
 from proofcv.workflow.verify import verify_claims
+
+
+def _tok(text: str) -> list[str]:
+    from proofcv.evidence.index import tokens
+    return tokens(text)
 
 
 # ------------------------------------------------------------------- P1: session identity + hashes
@@ -102,27 +106,87 @@ def _priority(grade: Run, requirement_id: str) -> str:
 
 # ------------------------------------------------------------------- P2: consented evidence sources
 
-def add_portfolio_text(store, session: ImprovementSession, title: str, text: str) -> ImprovementSession:
-    # Input: a pasted portfolio/evidence text | Action: ingest it as a local evidence source and
-    # authorise it for the evidence run only | Output: session with a bumped manifest + revision.
-    if not text.strip() or len(text) > 40_000:
-        raise WorkflowError("Paste between 1 and 40,000 characters of evidence text.")
-    source, _ = add_document(store, title or "Portfolio.txt", text.encode(), SourceType.PORTFOLIO)
-    _authorise_evidence(store, session.evidence_run_id, source.source_id)
+def _reopen_gaps(session: ImprovementSession) -> tuple[GapDecision, ...]:
+    # New evidence must let investigation resume: reset any gap that was only searched (not met,
+    # not confirmed, not skipped by the user) back to UNCHECKED so the next search sees the source.
+    reopened = {GapState.RELATED, GapState.NONE_FOUND, GapState.ASK, GapState.BLOCKED}
+    return tuple(GapDecision(requirement_id=g.requirement_id) if g.state in reopened else g
+                 for g in session.gaps)
+
+
+def _readable_spans(store, run_id: str, source_id: str) -> tuple[str, ...]:
+    # Confirm the imported source produced actual indexed, readable evidence spans.
+    return tuple(span.span_id for _, span in source_spans(store, run_id, ())
+                 if span.source_id == source_id)
+
+
+def _add_evidence(store, session: ImprovementSession, item, *, role: str) -> ImprovementSession:
+    # Shared: an imported IntakeItem becomes authorised evidence only if it has readable spans.
+    if item.status not in {"ready", "needs_review"} or not item.source_id:
+        raise WorkflowError(item.notice or "That source could not be imported. Try another link, repo or paste text.")
+    _authorise_evidence(store, session.evidence_run_id, item.source_id)
+    if not _readable_spans(store, session.evidence_run_id, item.source_id):
+        # Unreadable despite a "ready" status: revoke and refuse rather than authorise empty evidence.
+        with store.connect() as db:
+            db.execute("DELETE FROM run_sources WHERE run_id=? AND source_id=?",
+                       (session.evidence_run_id, item.source_id))
+        store.discard_unused_source(item.source_id)
+        raise WorkflowError("That source imported no readable content. Paste the text you can see instead.")
     ids = tuple(store.run_source_ids(session.evidence_run_id))
-    return _bump(store, session, manifest_hash=manifest_hash(ids))
+    return _bump(store, session, gaps=_reopen_gaps(session), manifest_hash=manifest_hash(ids))
+
+
+def add_portfolio(store, session: ImprovementSession, value: str, *, as_url: bool | None = None) -> ImprovementSession:
+    # Input: a portfolio URL or pasted text | Action: import it through the shared intake pipeline
+    # (real HTTPS fetch + parse for URLs) and authorise only readable evidence | Output: session.
+    from proofcv.ingest.intake import import_input, is_url
+    value = value.strip()
+    if not value:
+        raise WorkflowError("Paste portfolio text or a public HTTPS URL.")
+    use_url = is_url(value) if as_url is None else as_url
+    if use_url:
+        item = import_input(store, "portfolio", "url", value)
+    else:
+        if len(value) > 40_000:
+            raise WorkflowError("Paste between 1 and 40,000 characters of evidence text.")
+        item = import_input(store, "portfolio", "text", value, name="Portfolio")
+    return _add_evidence(store, session, item, role="portfolio")
+
+
+def add_github_repo(store, session: ImprovementSession, repo: str, *, account: str = "",
+                    token: str = "", transport=None) -> ImprovementSession:
+    # Input: owner/repo or a public GitHub URL (+ optional candidate-confirmed account for
+    # attribution) | Action: snapshot and index the authorised repo via the GitHub module |
+    # Output: session with the repo authorised as readable evidence.
+    from proofcv.ingest.github import snapshot
+    from proofcv.ingest.intake import from_source, repo_name
+    repo = repo_name(repo)
+    source = snapshot(store, repo, token, account=account, transport=transport)
+    item = from_source(source, "", "url").model_copy(update={
+        "status": "ready" if source.access_state == "ok" else "unavailable",
+        "notice": source.notice or ("GitHub access was unavailable." if source.access_state != "ok" else ""),
+    })
+    return _add_evidence(store, session, item, role="repo")
+
+
+def add_portfolio_text(store, session: ImprovementSession, title: str, text: str) -> ImprovementSession:
+    # Backward-compatible wrapper: pasted evidence text through the shared pipeline.
+    return add_portfolio(store, session, text, as_url=False)
 
 
 def add_confirmation(store, session: ImprovementSession, requirement_id: str, answer: str) -> ImprovementSession:
     # P3: store a candidate answer as a dated CONFIRMATION source scoped to that gap, then record it.
+    from proofcv.ingest.intake import import_input
     if not answer.strip() or len(answer) > 2_000:
         raise WorkflowError("Enter a short, specific answer (1–2,000 characters).")
-    source, _ = add_document(store, f"Confirmation {requirement_id[:8]}.txt",
-                             answer.encode(), SourceType.CONFIRMATION)
-    _authorise_evidence(store, session.evidence_run_id, source.source_id)
-    span_ids = tuple(span.span_id for _, span in
-                     source_spans(store, session.evidence_run_id, (SourceType.CONFIRMATION,))
-                     if span.source_id == source.source_id)
+    item = import_input(store, "declaration", "text", answer.strip(),
+                        name=f"Confirmation {requirement_id[:8]}")
+    if item.status not in {"ready", "needs_review"} or not item.source_id:
+        raise WorkflowError(item.notice or "That answer could not be recorded. Try again.")
+    _authorise_evidence(store, session.evidence_run_id, item.source_id)
+    span_ids = _readable_spans(store, session.evidence_run_id, item.source_id)
+    if not span_ids:
+        raise WorkflowError("That answer could not be recorded. Try again.")
     gaps = tuple(g.model_copy(update={"state": GapState.CONFIRMED, "reason": "Candidate declaration recorded.",
                                       "refs": span_ids, "revision": session.revision + 1})
                  if g.requirement_id == requirement_id else g for g in session.gaps)
@@ -163,8 +227,9 @@ def next_gap(session: ImprovementSession) -> GapDecision | None:
 
 
 async def investigate_gap(store, settings, session: ImprovementSession, requirement_id: str) -> ImprovementSession:
-    # Input: session + the requirement to investigate | Action: run a scoped MCP-backed search over
-    # the pinned evidence, classify the outcome, and record a GapDecision | Output: updated session.
+    # Input: session + the requirement to investigate | Action: genuine model-directed investigation
+    # over the real scoped improve-mode MCP transport, classify the outcome, record a GapDecision |
+    # Output: updated session.
     saved = store.load_run(session.evidence_run_id)
     if saved is None:
         raise WorkflowError("The evidence run is missing. Restart the improvement session.")
@@ -176,59 +241,124 @@ async def investigate_gap(store, settings, session: ImprovementSession, requirem
     provider = provider_for(settings, snapshot)
     if provider.identity != session.model:
         raise WorkflowError("The configured model changed. Start a new improvement session.")
-    decision = await _search_gap(store, settings, session, evidence_run, requirement, provider)
+    decision = await _investigate(store, settings, session, evidence_run, requirement, provider)
     gaps = tuple(decision if g.requirement_id == requirement_id else g for g in session.gaps)
     return _bump(store, session, gaps=gaps, active_requirement_id="", phase="investigating")
 
 
-async def _search_gap(store, settings, session, evidence_run, requirement, provider) -> GapDecision:
-    # Deterministic shortlist first (the real index); optionally one model-directed MCP call.
-    observed: list[dict] = []
-    checked = True
-    # The pinned evidence sources, resume excluded from "new evidence" (resume can only strengthen wording).
-    terms = " ".join(alternatives(requirement))
+async def _investigate(store, settings, session, evidence_run, requirement, provider) -> GapDecision:
+    # One genuine agentic turn for a single gap over REAL improve-mode MCP:
+    #   1. deterministic FTS shortlist seeds retrieval (retrieval only, not the assessment),
+    #   2. the model (or the deterministic demo stub) CHOOSES a scoped read-only MCP tool,
+    #   3. the actual tool result returns as a correlated ToolMessage,
+    #   4. the model returns a structured Finding validated against the observed span IDs.
+    # Keyword matching never substitutes for the model's semantic Finding.
+    from langchain_core.messages import ToolMessage
+    from proofcv.evidence.index import tokens
+    from proofcv.workflow.investigate import (
+        alternatives as alts, clean_result, demo_turn, finish_schema, model_messages,
+        shortlist, targeted_schema, unknown, validate_assessment,
+    )
+    group = (requirement,)
+    demo = provider.settings.provider == "demo"
     try:
-        async with mcp_client.connect(store, evidence_run.run_id, improve=True) as (session_mcp, _):
-            hits = await mcp_client.call(session_mcp, "search_evidence",
-                                         {"query": terms[:200], "top_k": 6})
-            observed = [h for h in hits if "span_id" in h]
+        async with mcp_client.connect(store, evidence_run.run_id, improve=True) as (mcp, schemas):
+            allowed = {s["function"]["name"] for s in schemas}
+            shortlisted = {} if demo else shortlist(store, evidence_run.run_id, group)
+            hits = {r.requirement_id: shortlisted.get(r.requirement_id, []) for r in group}
+            seen = {requirement.requirement_id: [i["span_id"] for i in hits[requirement.requirement_id]]}
+            queries = {requirement.requirement_id: []}
+            messages = model_messages(group, hits, provider, incomplete=False)
+            state = {"messages": messages, "seen": seen, "queries": queries, "attempts": 0}
+            observed_any = False
+            raw_findings = {}
+            # Up to 3 model turns: the model may search/read before finishing (bounded investigation).
+            for turn in range(3):
+                if demo:
+                    reply = demo_turn({"messages": state["messages"], "attempts": state["attempts"],
+                                       "seen": seen, "queries": queries}, requirement, False)
+                else:
+                    provider.attach_budget(store, evidence_run.run_id, "investigation")
+                    tools = [targeted_schema(t, group) for t in schemas]
+                    tools.append(finish_schema())
+                    try:
+                        reply = await provider.turn(tools, state["messages"])
+                    except Exception:
+                        break
+                calls = reply.tool_calls or []
+                if not calls:
+                    break
+                action = calls[0]
+                name, args = action.get("name"), dict(action.get("args") or {})
+                if name == "finish_assessment":
+                    raw_findings = _demo_or_native_findings(args, requirement)
+                    break
+                if name not in allowed:
+                    break
+                args.pop("requirement_ids", None)
+                try:
+                    rows = await mcp_client.call(mcp, name, args)
+                except Exception:
+                    return GapDecision(requirement_id=requirement.requirement_id, state=GapState.BLOCKED,
+                                       reason="The evidence service was unavailable.", checked=False,
+                                       revision=session.revision + 1)
+                returned = [str(r["span_id"]) for r in rows if r.get("span_id")]
+                failure = any("error" in r for r in rows)
+                observed_any = observed_any or (bool(returned) and not failure)
+                seen[requirement.requirement_id] = list(dict.fromkeys([*seen[requirement.requirement_id], *returned]))
+                if name == "search_evidence" and isinstance(args.get("query"), str):
+                    queries[requirement.requirement_id].append(provider.clean(args["query"])[:200])
+                state["messages"] = [*state["messages"], reply,
+                                     ToolMessage(content=clean_result(rows, provider), tool_call_id=action["id"])]
+                state["attempts"] += 1
     except (OSError, TimeoutError, ExceptionGroup, ValueError):
         return GapDecision(requirement_id=requirement.requirement_id, state=GapState.BLOCKED,
                            reason="The evidence service was unavailable.", checked=False,
                            revision=session.revision + 1)
-    # Classify evidence against the gap. Portfolio/support/repo = candidate-attributable context;
-    # confirmation = declaration; a bare dependency never proves implementation.
-    attributable = [h for h in observed
-                    if h.get("kind") in ("project", "ownership", "measurement", "user_assertion")
-                    and h.get("type") in ("portfolio", "document", "repo", "user_confirmation", "resume")]
-    labels = set(_tok(terms))
-    strong = [h for h in attributable if labels and labels <= set(_tok(h.get("text", "")))]
-    related = [h for h in attributable if h not in strong]
-    if strong:
-        state, reason = GapState.SUPPORTED, "Evidence in the selected sources supports this requirement."
-        refs = tuple(h["span_id"] for h in strong)[:8]
-        return GapDecision(requirement_id=requirement.requirement_id, state=state, refs=refs,
-                           reason=reason, checked=checked, revision=session.revision + 1)
-    if related:
-        team = any(h.get("type") == "repo" and h.get("kind") != "ownership" for h in related)
-        if team:
-            return GapDecision(requirement_id=requirement.requirement_id, state=GapState.ASK,
-                               refs=tuple(h["span_id"] for h in related)[:8], checked=checked,
-                               reason="The selected evidence shows team activity, not a personal contribution.",
-                               question=f"Which part of “{requirement.label}” did you personally build or test?",
-                               revision=session.revision + 1)
-        return GapDecision(requirement_id=requirement.requirement_id, state=GapState.RELATED,
-                           refs=tuple(h["span_id"] for h in related)[:8], checked=checked,
+    # Validate the model's Finding against the observed span IDs (no model-invented IDs).
+    scope = {"seen": seen[requirement.requirement_id], "queries": queries[requirement.requirement_id]}
+    accepted = validate_assessment(store, evidence_run, scope, requirement,
+                                   raw_findings or {"findings": {}}, incomplete=False)
+    return _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any)
+
+
+def _demo_or_native_findings(args, requirement):
+    # finish_assessment args arrive either as {"findings": {...}} (demo Assessment) or the native
+    # numbered wire; normalise to the validate_assessment input shape.
+    if "findings" in args and isinstance(args["findings"], dict):
+        return {"findings": args["findings"]}
+    return {"findings": args}
+
+
+def _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any) -> GapDecision:
+    from proofcv.workflow.investigate import alternatives as alts
+    rev = session.revision + 1
+    rid = requirement.requirement_id
+    findings = [accepted.get(label) for label in alts(requirement)]
+    findings = [f for f in findings if f is not None]
+    best = max(findings, key=lambda f: {Status.DIRECT: 3, Status.TRANSFERABLE: 2,
+                                        Status.UNKNOWN: 1, Status.NOT_FOUND: 0}[f.status], default=None)
+    if best is None:
+        return GapDecision(requirement_id=rid, state=GapState.NONE_FOUND, checked=observed_any,
+                           reason="Not shown in the sources checked.", next_action=practice_task(requirement),
+                           revision=rev)
+    refs = tuple(dict.fromkeys(best.span_ids))[:8]
+    if best.status == Status.DIRECT and best.ownership in (Ownership.CONFIRMED, Ownership.SELF_REPORTED):
+        return GapDecision(requirement_id=rid, state=GapState.SUPPORTED, refs=refs, checked=observed_any,
+                           reason="The model found attributable evidence that supports this requirement.",
+                           revision=rev)
+    if best.status in (Status.DIRECT, Status.TRANSFERABLE) and best.ownership == Ownership.UNKNOWN and refs:
+        return GapDecision(requirement_id=rid, state=GapState.ASK, refs=refs, checked=observed_any,
+                           reason="The evidence shows activity but not a clear personal contribution.",
+                           question=f"Which part of “{requirement.label}” did you personally build or test?",
+                           revision=rev)
+    if best.status == Status.TRANSFERABLE and refs:
+        return GapDecision(requirement_id=rid, state=GapState.RELATED, refs=refs, checked=observed_any,
                            reason="Only related evidence was found. It does not fully demonstrate this requirement.",
-                           next_action=practice_task(requirement), revision=session.revision + 1)
-    return GapDecision(requirement_id=requirement.requirement_id, state=GapState.NONE_FOUND,
-                       reason="Not shown in the sources checked.", checked=checked,
-                       next_action=practice_task(requirement), revision=session.revision + 1)
-
-
-def _tok(text: str) -> list[str]:
-    from proofcv.evidence.index import tokens
-    return tokens(text)
+                           next_action=practice_task(requirement), revision=rev)
+    return GapDecision(requirement_id=rid, state=GapState.NONE_FOUND, checked=observed_any,
+                       reason="Not shown in the sources checked.", next_action=practice_task(requirement),
+                       revision=rev)
 
 
 PRACTICE = {
@@ -313,17 +443,30 @@ def selected_changes(session: ImprovementSession) -> tuple[ProposedChange, ...]:
     return tuple(c for c in session.changes if c.choice in {ReviewChoice.SELECTED, ReviewChoice.EDITED})
 
 
+def _section_for(text: str) -> str:
+    # Conservative mapping of an original resume line to one of the four template sections. The
+    # exact line text (the facts) is always preserved; only the heading is inferred.
+    low = text.casefold()
+    if any(cue in low for cue in ("degree", "university", "b.sc", "bachelor", "master", "diploma", "gpa", "coursework")):
+        return "Education"
+    if any(cue in low for cue in ("skills:", "technical skills", "languages:", "tools:", "frameworks:")):
+        return "Technical Skills"
+    if any(cue in low for cue in ("project", "built", "developed", "created", "implemented")):
+        return "Projects"
+    return "Experience"
+
+
 def preview_claims(store, session: ImprovementSession) -> tuple[Claim, ...]:
     # P4: complete ordered preview = original resume blocks (as claims) + selected additions.
-    resume_id = next(iter(authorized_ids(store, session.original_grade_id, SourceType.RESUME)))
+    # Every original line is preserved verbatim; only the section heading is inferred.
     from proofcv.schemas import Proposition
     base = []
     for source, span in source_spans(store, session.original_grade_id, (SourceType.RESUME,)):
         text = span.excerpt.strip()
         if not text or "\n" in text or len(text) > 500:
             continue
-        section = "Education" if "degree" in text.casefold() or "university" in text.casefold() else "Experience"
-        base.append(Claim(section=section, entry="", text=text[:500], claim_id=digest(span.span_id)[:32],
+        base.append(Claim(section=_section_for(text), entry="", text=text[:500],
+                          claim_id=digest(span.span_id)[:32],
                           propositions=(Proposition(text=text[:500], span_ids=(span.span_id,)),)))
     additions = [c.claim for c in selected_changes(session)]
     return tuple(base + additions)

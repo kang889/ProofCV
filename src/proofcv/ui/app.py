@@ -33,7 +33,10 @@ def main():
     if "next_stage" in st.session_state:
         st.session_state["stage"] = st.session_state.pop("next_stage")
     elif st.session_state.get("stage") not in STAGES:
-        st.session_state["stage"] = STAGES[0]
+        # R11 refresh-safety: on a fresh load, reopen a completed assessment on Results so the user
+        # sees their score immediately; otherwise start on Inputs.
+        st.session_state["stage"] = STAGES[1] if current and current[0].status in {
+            "investigated", "partial"} else STAGES[0]
 
     header = st.columns([3, 2], gap="small", vertical_alignment="center")
     with header[0]:

@@ -327,14 +327,29 @@ def _improvement_section(store, settings, run):
     labels = {r.requirement_id: r.label for r in run.requirements}
 
     with st.expander("Add evidence (optional)", expanded=not session.changes):
-        text = st.text_area("Paste portfolio or evidence text", key=f"imp-port-{session.id}", height=100,
-                            help="A public page's text or a short description. URLs alone are not proof of ownership.")
-        if st.button("Add this evidence", key=f"imp-add-{session.id}"):
+        st.caption("Add only evidence you can truthfully back up. A public page or repo, or pasted text. "
+                   "URLs alone are not proof of ownership.")
+        portfolio = st.text_input("Portfolio URL or pasted text", key=f"imp-port-{session.id}",
+                                  help="A public HTTPS link is fetched and parsed; anything else is treated as text.")
+        if st.button("Add portfolio evidence", key=f"imp-add-{session.id}"):
             try:
-                improve.add_portfolio_text(store, session, "Portfolio", text)
+                improve.add_portfolio(store, session, portfolio)
                 st.rerun()
             except WorkflowError as exc:
                 st.error(str(exc))
+        repo = st.text_input("GitHub repository (owner/repo or URL)", key=f"imp-repo-{session.id}")
+        account = st.text_input("Your GitHub username (optional, for contribution attribution)",
+                               key=f"imp-acct-{session.id}",
+                               help="Only signed commits by this account are used to attribute work.")
+        if st.button("Add GitHub repository", key=f"imp-addrepo-{session.id}"):
+            with st.status("Fetching the public repository…", expanded=False) as status:
+                try:
+                    improve.add_github_repo(store, session, repo, account=account.strip())
+                    status.update(label="Repository indexed", state="complete")
+                    st.rerun()
+                except WorkflowError as exc:
+                    status.update(label="Could not add the repository", state="error")
+                    st.error(str(exc))
 
     st.markdown("**Gaps to improve**")
     for gap in session.gaps:
