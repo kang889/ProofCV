@@ -14,7 +14,36 @@
 
 ## R11 implementation — audit, defect repair and acceptance (2026-12-27)
 
-### Audit of the first R11 slice (confirmed defects in commit 7460f8b)
+### Coordinated single-action workflow + hackathon demo (2026-12-27, final)
+
+Replaced the fragmented per-gap *Investigate* / *Suggest a change* buttons with **one coordinated
+action** — "Find evidence and suggest improvements" — that autonomously investigates every pending
+gap over the real MCP transport, drafts a cited change for each attributable finding, independently
+verifies it, and pauses only for a clarification question or final approval. The per-gap functions
+(`investigate_gap`, `propose_change`, `add_confirmation`, `skip_gap`) are reused internally, not
+re-implemented.
+
+- `workflow/improve.py::run_investigation` — the orchestrator (reloads the session between steps,
+  bounds gaps per run via `MAX_GAPS_PER_RUN`, drafts for pre-confirmed gaps, returns an
+  `InvestigationReport` with a readable step trace). `answer_and_continue` records a clarification
+  answer then immediately drafts+verifies. `imported_sources` lists authorised evidence with a real
+  content preview. `seed_demo_scenario` provides the one-click judge demo.
+- `ui/results.py` — Results reorganised into the R11 reading order: assessment → rubric → optional
+  evidence (with a persistent imported-source confirmation list + previews + remove) → agent
+  findings (clarifications first, then outcomes) → suggestions (original vs added, "why supported")
+  → preview/approve/export → before/after metrics → remaining next steps. One primary action.
+- `ui/results.py::grade_inputs_view` — a demo-mode "Load one-click demo scenario" button.
+- `docs/DEMO.md` — judge-facing demonstration guide; demo-vs-live disclosure table.
+
+**End-to-end UI verification (AppTest drives the real controls, no hand-built session):**
+`tests/integration/test_r11_e2e.py` — **3 passed**: the full journey (one-click demo → Find evidence
+→ Add to resume → Approve → Export and compare) reaches **Original 33.3% → Revised 66.7% (+33.4 pts)**
+regraded from the exported DOCX bytes; a reload is refresh-safe (no duplicate grade run); adding
+evidence never moves the original headline score.
+
+**Full suite: `171 passed` in ~81 s** (`uv run --locked --no-sync pytest -p no:cacheprovider --basetemp .private/pytest -q`). Zero failures.
+
+
 
 | Confirmed defect | Audit verdict | Repair |
 |---|---|---|
@@ -39,7 +68,7 @@ A further genuine defect was found and fixed during verification: after a reload
 | P3 model-directed MCP investigation, clarification, team-vs-personal, next steps, scope isolation | Implemented | `evidence/mcp_server.py` `--improve` mode, `workflow/improve.py::{investigate_gap,_investigate,_finding_to_gap,practice_task}` reusing `workflow/investigate.py` helpers | `test_r11_mcp.py` (both), `test_r11_improve.py::{test_f_model_chooses_mcp_tool…,test_f2_portfolio_project_is_not_upgraded…}` — pass |
 | P4 cited proposals, independent verification, bounded repair, accept/edit/reject, reverify, preserve original, full approval | Implemented | `workflow/improve.py::{propose_change,_draft_line,set_choice,preview_claims,approve}` reusing `workflow/verify.py::verify_claims` | `test_r11_improve.py::{test_g_unsupported_claim_is_rejected,test_h_review_edit_reject_approve,test_i_j_export…}` — pass |
 | P5 checked DOCX, conditional PDF, regrade on identical frozen rubric, before/after, original immutable | Implemented (PDF path reuses export/pdf when available) | `workflow/improve.py::{export_and_regrade,compare}` reusing `export/{docx,checks}`, `workflow/grade.run_grade` | `test_r11_improve.py::{test_i_j_export…,test_golden_improvement_journey}` — pass |
-| P6 two-screen journey, success/failure/interrupt, refresh-safe, acceptance | Implemented | `ui/app.py` (refresh default), `ui/results.py::_improvement_section` | `test_workspace_ui.py` (5), `test_recovery_ui.py` (2) — pass |
+| P6 two-screen journey, success/failure/interrupt, refresh-safe, acceptance | Implemented | `ui/app.py` (refresh default), `ui/results.py::{_improvement_section,run_investigation UI}` (single coordinated action), `workflow/improve.py::seed_demo_scenario` | `test_r11_e2e.py` (3, full UI journey), `test_workspace_ui.py` (5), `test_recovery_ui.py` (2) — pass |
 
 ### Tests run (demo provider, real local MCP, mocked HTTP/GitHub, no paid calls)
 - `tests/integration/test_r11_improve.py` — **18 passed** (golden journey + acceptance A–K, both polarity checks for F).

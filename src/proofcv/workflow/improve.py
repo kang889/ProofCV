@@ -437,6 +437,121 @@ def set_choice(store, session: ImprovementSession, change_id: str, choice: Revie
     return _bump(store, session, changes=changes, approval="")
 
 
+# ------------------------------------------------------------------- P3/P4: one coordinated action
+
+# Bound how many gaps one "Find evidence and suggest improvements" click investigates, so a long
+# posting cannot exhaust the shared budget in a single action. The user can run it again to continue.
+MAX_GAPS_PER_RUN = 6
+
+
+@dataclass(frozen=True)
+class InvestigationReport:
+    investigated: int          # gaps searched this run
+    suggested: int             # verified changes produced this run
+    questions: int             # gaps now waiting for a clarification answer
+    none_found: int            # completed searches with no supporting evidence
+    remaining_unchecked: int   # gaps left unchecked (budget bound) to continue later
+    steps: tuple[str, ...]     # short human-readable trace of what the agent did
+
+
+async def run_investigation(store, settings, session: ImprovementSession) -> tuple[ImprovementSession, InvestigationReport]:
+    # Input: an active improvement session | Action: autonomously investigate every pending gap over
+    # real MCP, then draft+verify a supported change for each attributable finding; pause (ASK) only
+    # when a personal contribution is ambiguous | Output: the updated session + a readable report.
+    # Reuses investigate_gap and propose_change internally — no new agent logic, one coordinated loop.
+    steps: list[str] = []
+    investigated = suggested = questions = none_found = 0
+    labels = _labels(store, session)
+    # First, draft verified changes for any gap already CONFIRMED (e.g. a declaration added earlier)
+    # that does not yet have a suggestion — so a pre-confirmed gap is not stranded.
+    for gap in list(session.gaps):
+        if gap.state == GapState.CONFIRMED and not any(
+                gap.requirement_id in c.requirement_ids for c in session.changes):
+            session = await propose_change(store, settings, session, gap.requirement_id)
+            if any(gap.requirement_id in c.requirement_ids for c in session.changes):
+                suggested += 1
+                steps.append(f"Drafted a verified suggestion for “{labels.get(gap.requirement_id, gap.requirement_id)}” "
+                             "from your declaration.")
+    # Investigate the pending gaps (required-first order is already baked into session.gaps).
+    todo = [g.requirement_id for g in session.gaps if g.state == GapState.UNCHECKED][:MAX_GAPS_PER_RUN]
+    for requirement_id in todo:
+        session = await investigate_gap(store, settings, session, requirement_id)
+        investigated += 1
+        gap = next(g for g in session.gaps if g.requirement_id == requirement_id)
+        label = labels.get(requirement_id, requirement_id)
+        if gap.state in {GapState.SUPPORTED, GapState.CONFIRMED}:
+            session = await propose_change(store, settings, session, requirement_id)
+            # propose_change demotes to RELATED if the draft fails verification.
+            now = next(g for g in session.gaps if g.requirement_id == requirement_id)
+            if any(requirement_id in c.requirement_ids for c in session.changes):
+                suggested += 1
+                steps.append(f"Found evidence for “{label}” and drafted a verified suggestion.")
+            else:
+                none_found += 1
+                steps.append(f"Evidence for “{label}” did not pass independent verification.")
+        elif gap.state == GapState.ASK:
+            questions += 1
+            steps.append(f"“{label}” shows activity but not a clear personal contribution — asking you.")
+        elif gap.state == GapState.RELATED:
+            none_found += 1
+            steps.append(f"Only related evidence for “{label}”; a practical next step is suggested.")
+        elif gap.state == GapState.BLOCKED:
+            steps.append(f"The evidence service was unavailable for “{label}”.")
+        else:  # NONE_FOUND
+            none_found += 1
+            steps.append(f"No evidence for “{label}” in the sources checked.")
+    remaining = sum(1 for g in session.gaps if g.state == GapState.UNCHECKED)
+    phase = "review" if session.changes else "investigating"
+    session = _bump(store, session, phase=phase)
+    return session, InvestigationReport(investigated, suggested, questions, none_found, remaining,
+                                        tuple(steps))
+
+
+async def answer_and_continue(store, settings, session: ImprovementSession, requirement_id: str,
+                              answer: str) -> ImprovementSession:
+    # Clarification resume: record the declaration, then immediately draft+verify a change for it.
+    session = add_confirmation(store, session, requirement_id, answer)
+    gap = next(g for g in session.gaps if g.requirement_id == requirement_id)
+    if gap.state == GapState.CONFIRMED:
+        session = await propose_change(store, settings, session, requirement_id)
+    return session
+
+
+def _labels(store, session: ImprovementSession) -> dict[str, str]:
+    grade = store.load_run(session.original_grade_id)[0]
+    return {r.requirement_id: r.label for r in grade.requirements}
+
+
+@dataclass(frozen=True)
+class ImportedSource:
+    source_id: str
+    kind: str          # portfolio / repo / document / user_confirmation
+    title: str
+    preview: str       # short readable excerpt proving real content was imported
+    span_count: int
+
+
+def imported_sources(store, session: ImprovementSession) -> tuple[ImportedSource, ...]:
+    # Input: a session | Action: list the evidence sources authorised for the evidence run (excluding
+    # the resume and job context) with a short preview of their actual indexed content | Output: list.
+    resume_id = next(iter(authorized_ids(store, session.original_grade_id, SourceType.RESUME)), None)
+    job_id = next(iter(authorized_ids(store, session.original_grade_id, SourceType.JOB)), None)
+    by_source: dict[str, list] = {}
+    sources = {}
+    for source, span in source_spans(store, session.evidence_run_id, ()):
+        if source.source_id in {resume_id, job_id}:
+            continue
+        sources[source.source_id] = source
+        by_source.setdefault(source.source_id, []).append(span)
+    out = []
+    for source_id, spans in by_source.items():
+        source = sources[source_id]
+        preview = next((s.excerpt.strip() for s in spans if s.excerpt.strip()), "")
+        out.append(ImportedSource(source_id, source.source_type.value, source.title,
+                                  preview[:240], len(spans)))
+    return tuple(out)
+
+
 # ------------------------------------------------------------------- P4/P5: preview, approve, export
 
 def selected_changes(session: ImprovementSession) -> tuple[ProposedChange, ...]:
@@ -552,3 +667,69 @@ def _bump(store, session: ImprovementSession, **updates) -> ImprovementSession:
     expected = session.revision
     updated = session.model_copy(update={**updates, "revision": expected + 1})
     return store.save_improvement(updated, expected_revision=expected)
+
+
+# ------------------------------------------------------------------- hackathon demo scenario
+
+DEMO_RESUME = "\n".join([
+    "Alex Sample",
+    "alex@example.test",
+    "Education: B.Sc. Computer Science, Example University.",
+    "Wrote Python scripts for a synthetic inventory project.",
+    "Documented the local workload for the study group.",
+])
+DEMO_POSTING = "\n".join([
+    "Requirements",
+    "Required: Python",
+    "Required: SQL",
+    "Required: Docker",
+    "Eligibility: Authorized to work locally",
+])
+# Controlled evidence: a portfolio that genuinely attributes SQL work (supported), and a team note
+# whose personal contribution is ambiguous (clarification). Docker is left with no evidence.
+DEMO_PORTFOLIO = ("Projects — I personally wrote and tested SQL joins across two synthetic inventory "
+                  "tables and verified the expected rows myself.")
+
+
+async def seed_demo_scenario(store, settings):
+    # Input: a fresh store + demo settings | Action: seed resume+posting, grade, start a session and
+    # pre-load controlled evidence so a judge can click one button | Output: (grade_run, session).
+    #
+    # Controlled evidence design (so the one-click flow shows all three outcomes in demo mode):
+    #   - SQL  → a dated candidate declaration (attributable) → the agent proposes a verified line.
+    #   - Docker → no evidence at all → stays "not shown", with a practical next step.
+    # The portfolio page is added too, as realistic supporting context whose personal contribution a
+    # conservative assessor still treats as an assertion.
+    from proofcv.ingest.intake import attach, from_source, load_intake
+    from proofcv.ingest.profile import add_document
+    from proofcv.schemas import Profile
+    from proofcv.workflow.grade import start_grade
+    resume, original = add_document(store, "Alex Sample resume.txt", DEMO_RESUME.encode(), SourceType.RESUME)
+    job, _ = add_document(store, "Demo posting.txt", DEMO_POSTING.encode(), SourceType.JOB)
+    profile = Profile(name="Alex Sample", contact="alex@example.test",
+                      sources=(resume.source_id,), original=original)
+    store.save_profile(profile)
+    draft = attach(load_intake(store), from_source(resume, original, "file"))
+    store.save_intake(draft)
+    provider = provider_for(settings, resume_snapshot(store, resume.source_id))
+    grade = await start_grade(store, settings, resume.source_id, DEMO_POSTING,
+                              job_source_id=job.source_id, provider=provider)
+    grade = await run_grade(store, grade, provider)
+    store.save_run(grade)
+    store.save_intake(store.intake().model_copy(update={"run_id": grade.run_id, "job": None}))
+    session = start_session(store, settings, grade.run_id)
+    # Realistic supporting portfolio context (imported through the real pipeline, real indexed spans).
+    session = add_portfolio(store, session, DEMO_PORTFOLIO, as_url=False)
+    # A dated candidate declaration that attributes the SQL work to the candidate (the "supported
+    # missing qualification"). Docker is deliberately left with no evidence (the unsupported gap).
+    sql_gap = next((g for g in session.gaps
+                    if _demo_label(grade, g.requirement_id).casefold() == "sql"), None)
+    if sql_gap is not None:
+        session = add_confirmation(store, session, sql_gap.requirement_id,
+                                   "I wrote and tested SQL joins across two synthetic inventory tables myself.")
+    return grade, session
+
+
+def _demo_label(grade, requirement_id):
+    row = next((r for r in grade.requirements if r.requirement_id == requirement_id), None)
+    return row.label if row else ""

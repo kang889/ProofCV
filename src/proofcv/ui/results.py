@@ -50,6 +50,14 @@ def grade_inputs_view(store, settings, draft):
     st.caption("Upload your resume and paste a job posting. ProofCV compares the resume to this posting only.")
     problem = provider_block(settings)
 
+    if settings.provider == "demo":
+        with st.container(border=True):
+            st.markdown("**Hackathon demo** · synthetic data, no API key, real local MCP")
+            st.caption("Loads a sample resume, posting and controlled portfolio evidence, then jumps to Results. "
+                       "Model responses are simulated (demo mode); the MCP transport and scoring are real.")
+            if st.button("Load one-click demo scenario"):
+                _load_demo(store, settings)
+
     upload = st.file_uploader("1. Resume (PDF or DOCX)", RESUME_TYPES,
                               help="We read the resume text locally. Contact details are not sent to the model.")
     if draft.master:
@@ -60,6 +68,19 @@ def grade_inputs_view(store, settings, draft):
     analyse = st.button("Analyse resume", type="primary", disabled=bool(problem))
     if analyse:
         _analyse(store, settings, draft, upload, job_text)
+
+
+def _load_demo(store, settings):
+    from proofcv.workflow import improve
+    with st.status("Loading the synthetic demo…", expanded=False) as status:
+        try:
+            grade, _ = asyncio.run(improve.seed_demo_scenario(store, settings))
+            status.update(label="Demo ready", state="complete")
+            st.session_state["show_saved_run"] = True
+            go("Results")
+        except WorkflowError as exc:
+            status.update(label="Could not load the demo", state="error")
+            st.error(str(exc))
 
 
 def provider_block(settings):
@@ -304,7 +325,7 @@ def _retry(store, settings, run):
             st.error(str(exc))
 
 
-# --- R11 improvement workflow on the Results screen -----------------------------------------------
+# --- R11 improvement workflow on the Results screen (coordinated single action) -------------------
 
 def _improvement_section(store, settings, run):
     from proofcv.schemas import GapState, ReviewChoice
@@ -312,31 +333,52 @@ def _improvement_section(store, settings, run):
 
     st.divider()
     st.subheader("Improve this resume")
-    st.caption("Optionally add evidence you can truthfully back up. Only the text you approve into the exported "
-               "document can change the score — discoveries and confirmations never add points on their own.")
+    st.caption("Add evidence you can truthfully back up, then let the agent investigate the gaps. Only text you "
+               "approve into the exported document can change the score — adding evidence never adds points on its own.")
     session = store.improvement_for(run.run_id)
     if session is None:
         if st.button("Start improving", type="primary"):
-            try:
-                improve.start_session(store, settings, run.run_id)
-                st.rerun()
-            except WorkflowError as exc:
-                st.error(str(exc))
+            _call(lambda s: improve.start_session(store, settings, run.run_id), None)
         return
 
     labels = {r.requirement_id: r.label for r in run.requirements}
 
-    with st.expander("Add evidence (optional)", expanded=not session.changes):
-        st.caption("Add only evidence you can truthfully back up. A public page or repo, or pasted text. "
-                   "URLs alone are not proof of ownership.")
+    # 3. Optional supporting evidence — add + persistent imported-source confirmation list.
+    _evidence_controls(store, settings, session)
+
+    # One coordinated primary action (replaces per-gap Investigate/Suggest buttons).
+    pending = [g for g in session.gaps if g.state == GapState.UNCHECKED]
+    st.markdown("**Find evidence and suggest improvements**")
+    if pending:
+        st.caption(f"{len(pending)} requirement(s) not yet met directly. The agent will investigate your "
+                   "authorised evidence over scoped tools, draft cited changes and verify them.")
+        if st.button("Find evidence and suggest improvements", type="primary", key=f"imp-run-{session.id}"):
+            _run_investigation(store, settings, session)
+    else:
+        st.caption("All gaps investigated. Answer any question below, review the suggestions, then approve.")
+
+    # 4. Agent investigation findings (grouped by outcome, readable).
+    _findings(store, settings, session, labels)
+
+    # 5. Suggested resume improvements (original vs revised wording).
+    if session.changes:
+        _suggestions(store, settings, session, labels, run)
+
+    # 6 + 7. Preview, approve, export, before/after.
+    if improve.selected_changes(session):
+        _preview_and_export(store, settings, session, labels)
+    elif session.changes:
+        st.info("Select at least one suggestion above to preview and approve the revised resume.")
+
+
+def _evidence_controls(store, settings, session):
+    from proofcv.workflow import improve
+    with st.expander("Add supporting evidence (optional)", expanded=not session.changes):
+        st.caption("A public page or repository, or pasted text. A URL alone is not proof of ownership.")
         portfolio = st.text_input("Portfolio URL or pasted text", key=f"imp-port-{session.id}",
                                   help="A public HTTPS link is fetched and parsed; anything else is treated as text.")
         if st.button("Add portfolio evidence", key=f"imp-add-{session.id}"):
-            try:
-                improve.add_portfolio(store, session, portfolio)
-                st.rerun()
-            except WorkflowError as exc:
-                st.error(str(exc))
+            _call(lambda s: improve.add_portfolio(store, s, portfolio), session)
         repo = st.text_input("GitHub repository (owner/repo or URL)", key=f"imp-repo-{session.id}")
         account = st.text_input("Your GitHub username (optional, for contribution attribution)",
                                key=f"imp-acct-{session.id}",
@@ -351,67 +393,129 @@ def _improvement_section(store, settings, run):
                     status.update(label="Could not add the repository", state="error")
                     st.error(str(exc))
 
-    st.markdown("**Gaps to improve**")
+    # Persistent confirmation of what was successfully imported, with a real content preview.
+    sources = improve.imported_sources(store, session)
+    if sources:
+        st.caption("Imported evidence (indexed and searchable):")
+        for src in sources:
+            with st.container(border=True):
+                head, action = st.columns([5, 1], vertical_alignment="center")
+                head.markdown(f"**{src.title}** · {src.kind.replace('_', ' ')} · {src.span_count} span(s)")
+                if src.preview:
+                    head.caption(f"“{src.preview}”")
+                if action.button("Remove", key=f"imp-rm-{src.source_id}"):
+                    _call(lambda s: improve.revoke_source(store, s, src.source_id), session)
+    else:
+        st.caption("No supporting evidence added yet. The assessment above already stands on its own.")
+
+
+def _run_investigation(store, settings, session):
+    from proofcv.workflow import improve
+    with st.status("Investigating gaps with your authorised evidence…", expanded=True) as status:
+        try:
+            _, report = asyncio.run(improve.run_investigation(store, settings, session))
+            for line in report.steps:
+                st.write("• " + line)
+            summary = (f"Investigated {report.investigated} gap(s): {report.suggested} suggestion(s), "
+                       f"{report.questions} question(s), {report.none_found} with no supporting evidence.")
+            status.update(label=summary, state="complete")
+            st.rerun()
+        except WorkflowError as exc:
+            status.update(label="Investigation could not complete", state="error")
+            st.error(str(exc))
+
+
+def _findings(store, settings, session, labels):
+    from proofcv.schemas import GapState
+    from proofcv.workflow import improve
+    investigated = [g for g in session.gaps if g.state not in {GapState.UNCHECKED}]
+    if not investigated:
+        return
+    st.markdown("**What the agent found**")
+    # Clarification questions first — these are the only interactive pauses.
     for gap in session.gaps:
-        label = labels.get(gap.requirement_id, gap.requirement_id)
-        with st.container(border=True):
-            st.markdown(f"**{label}** · {gap.state.value.replace('_', ' ')}")
-            if gap.reason:
+        if gap.state == GapState.ASK and gap.question:
+            with st.container(border=True):
+                st.markdown(f"**{labels.get(gap.requirement_id, gap.requirement_id)}** · needs your input")
                 st.caption(gap.reason)
-            cols = st.columns(3)
-            if gap.state == GapState.UNCHECKED:
-                if cols[0].button("Investigate", key=f"imp-inv-{gap.requirement_id}"):
-                    _run(lambda: improve.investigate_gap(store, settings, session, gap.requirement_id),
-                         "Investigating…")
-            if gap.state == GapState.ASK and gap.question:
                 st.write(gap.question)
                 answer = st.text_input("Your answer", key=f"imp-ans-{gap.requirement_id}")
-                if cols[0].button("Confirm", key=f"imp-conf-{gap.requirement_id}"):
-                    _call(improve.add_confirmation, store, session, gap.requirement_id, answer)
-            if gap.state in {GapState.SUPPORTED, GapState.CONFIRMED}:
-                if cols[0].button("Suggest a change", key=f"imp-prop-{gap.requirement_id}"):
-                    _run(lambda: improve.propose_change(store, settings, session, gap.requirement_id),
-                         "Drafting a cited change…")
-            if gap.next_action:
-                st.caption(f"Next step · {gap.next_action}")
-            if gap.state not in {GapState.SKIPPED, GapState.CONFIRMED, GapState.SUPPORTED}:
-                if cols[1].button("Skip", key=f"imp-skip-{gap.requirement_id}"):
-                    _call(improve.skip_gap, store, session, gap.requirement_id)
-
-    if session.changes:
-        st.markdown("**Suggested changes**")
-        for change in session.changes:
-            with st.container(border=True):
-                st.write(change.claim.text)
-                st.caption("Suggested addition · " + ", ".join(labels.get(k, k) for k in change.requirement_ids))
                 cols = st.columns(2)
-                picked = change.choice == ReviewChoice.SELECTED
-                if cols[0].button("Decline" if picked else "Select",
-                                  key=f"imp-sel-{change.change_id}"):
-                    _call(improve.set_choice, store, session, change.change_id,
-                          ReviewChoice.DECLINED if picked else ReviewChoice.SELECTED)
-                st.caption(f"Status · {change.choice.value}")
+                if cols[0].button("Answer and continue", key=f"imp-conf-{gap.requirement_id}"):
+                    _call(lambda s: asyncio.run(improve_answer(store, settings, s, gap.requirement_id, answer)),
+                          session)
+                if cols[1].button("Skip this one", key=f"imp-skip-{gap.requirement_id}"):
+                    _call(lambda s: improve.skip_gap(store, s, gap.requirement_id), session)
+    # Other outcomes, read-only, grouped by meaning.
+    for gap in session.gaps:
+        if gap.state in {GapState.RELATED, GapState.NONE_FOUND, GapState.BLOCKED, GapState.SKIPPED}:
+            label = labels.get(gap.requirement_id, gap.requirement_id)
+            with st.container(border=True):
+                human = {GapState.RELATED: "related evidence only",
+                         GapState.NONE_FOUND: "not shown in the sources checked",
+                         GapState.BLOCKED: "evidence service unavailable — retry",
+                         GapState.SKIPPED: "skipped by you"}[gap.state]
+                st.markdown(f"**{label}** · {human}")
+                if gap.reason:
+                    st.caption(gap.reason)
+                if gap.next_action:
+                    st.caption(f"Suggested next step · {gap.next_action}")
+                if gap.state in {GapState.NONE_FOUND, GapState.RELATED, GapState.BLOCKED}:
+                    if st.button("Re-investigate", key=f"imp-reinv-{gap.requirement_id}"):
+                        _call(lambda s: _reopen(store, s, gap.requirement_id), session)
 
-        if improve.selected_changes(session):
-            _preview_and_export(store, settings, session, labels)
+
+async def improve_answer(store, settings, session, requirement_id, answer):
+    from proofcv.workflow import improve
+    return await improve.answer_and_continue(store, settings, session, requirement_id, answer)
+
+
+def _reopen(store, session, requirement_id):
+    # Reset one gap to UNCHECKED so the next investigation run re-examines it.
+    from proofcv.schemas import GapDecision
+    gaps = tuple(GapDecision(requirement_id=g.requirement_id) if g.requirement_id == requirement_id else g
+                 for g in session.gaps)
+    return store.save_improvement(session.model_copy(update={"gaps": gaps, "revision": session.revision + 1}),
+                                  expected_revision=session.revision)
+
+
+def _suggestions(store, settings, session, labels, run):
+    from proofcv.schemas import ReviewChoice
+    from proofcv.workflow import improve
+    st.markdown("**Suggested resume improvements**")
+    for change in session.changes:
+        with st.container(border=True):
+            st.caption("For requirement · " + ", ".join(labels.get(k, k) for k in change.requirement_ids))
+            st.markdown("**Add this line:**")
+            st.success(change.claim.text)
+            with st.expander("Why this is supported"):
+                st.caption(change.claim.reason or "Independently verified against your authorised evidence.")
+            picked = change.choice == ReviewChoice.SELECTED
+            cols = st.columns(2)
+            if cols[0].button("Remove from resume" if picked else "Add to resume",
+                              key=f"imp-sel-{change.change_id}", type="primary" if not picked else "secondary"):
+                _call(lambda s: improve.set_choice(store, s, change.change_id,
+                      ReviewChoice.DECLINED if picked else ReviewChoice.SELECTED), session)
+            cols[1].caption(f"Status · {'added' if picked else change.choice.value}")
 
 
 def _preview_and_export(store, settings, session, labels):
     from proofcv.workflow import improve
-    st.markdown("**Preview and approve**")
+    st.markdown("**Preview and approve the revised resume**")
+    st.caption("Your original resume lines are preserved; the selected additions are appended.")
     for claim in improve.preview_claims(store, session):
         st.write(f"• {claim.text}")
     if session.phase != "approved" or not session.approval:
         if st.button("Approve complete resume", type="primary", key=f"imp-approve-{session.id}"):
-            _call(improve.approve, store, session)
+            _call(lambda s: improve.approve(store, s), session)
         return
     if st.button("Export and compare", type="primary", key=f"imp-export-{session.id}"):
-        with st.status("Rendering, checking and regrading…", expanded=True) as status:
+        with st.status("Rendering, checking and regrading the exported document…", expanded=True) as status:
             try:
                 updated, docx, comparison = asyncio.run(improve.export_and_regrade(store, settings, session))
                 st.session_state[f"imp-docx-{session.id}"] = docx
                 st.session_state[f"imp-cmp-{session.id}"] = comparison
-                status.update(label="Done", state="complete")
+                status.update(label="Exported and regraded", state="complete")
             except WorkflowError as exc:
                 status.update(label="Export failed", state="error")
                 st.error(str(exc))
@@ -419,26 +523,19 @@ def _preview_and_export(store, settings, session, labels):
     docx = st.session_state.get(f"imp-docx-{session.id}")
     comparison = st.session_state.get(f"imp-cmp-{session.id}")
     if comparison is not None:
+        st.markdown("**Before and after**")
         before = "N/A" if comparison.original is None else f"{comparison.original:.1f}%"
         after = "N/A" if comparison.revised is None else f"{comparison.revised:.1f}%"
-        delta = "" if comparison.delta is None else f" ({comparison.delta:+.1f} pts)"
-        st.success(f"Before · {before}  →  After · {after}{delta}")
-        st.caption("The revised document was regraded against the original frozen rubric. A lower score is valid.")
+        delta = "" if comparison.delta is None else f"  ({comparison.delta:+.1f} pts)"
+        cols = st.columns(2)
+        cols[0].metric("Original", before)
+        cols[1].metric("Revised", after + delta if delta else after)
+        st.caption("The revised document was regraded against the original frozen rubric from the exported bytes. "
+                   "A lower score is valid — the comparison is honest, not inflated.")
     if docx is not None:
         st.download_button("Download revised resume (DOCX)", docx, file_name="resume.docx",
                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                            key=f"imp-dl-{session.id}")
-
-
-def _run(action, label):
-    with st.status(label, expanded=False) as status:
-        try:
-            action()
-            status.update(label="Done", state="complete")
-            st.rerun()
-        except WorkflowError as exc:
-            status.update(label="Could not complete", state="error")
-            st.error(str(exc))
 
 
 def _call(fn, *args):

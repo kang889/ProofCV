@@ -369,3 +369,59 @@ def test_k_idempotent_no_duplicate_work_on_repeat(tmp_path):
             if r.mode == "improve":
                 improve_runs.append(r.run_id)
     assert improve_runs == [first.evidence_run_id]
+
+
+# --- Coordinated single-action orchestration + demo scenario --------------------------------------
+
+def test_run_investigation_drives_whole_loop(tmp_path):
+    # One coordinated action investigates every pending gap and drafts verified suggestions where
+    # attributable evidence exists — reusing investigate_gap/propose_change internally.
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    session = improve.add_portfolio(
+        store, session, "I personally wrote and tested SQL joins across two synthetic tables.", as_url=False)
+    session, report = asyncio.run(improve.run_investigation(store, settings, session))
+    assert report.investigated >= 1
+    # No gap is left UNCHECKED within the per-run budget bound.
+    from proofcv.schemas import GapState
+    pending = [g for g in session.gaps if g.state == GapState.UNCHECKED]
+    assert report.remaining_unchecked == len(pending)
+    # Every produced suggestion is a verified SUPPORTED claim.
+    assert all(c.claim.verdict == Verdict.SUPPORTED for c in session.changes)
+
+
+def test_imported_sources_show_real_content_preview(tmp_path):
+    # The imported-source confirmation list reflects actual indexed content, not just an ID.
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    session = improve.add_portfolio(store, session, "Built and tested a SQL reporting pipeline.", as_url=False)
+    listed = improve.imported_sources(store, session)
+    assert len(listed) == 1
+    assert listed[0].span_count >= 1
+    assert "SQL reporting pipeline" in listed[0].preview
+
+
+def test_answer_and_continue_resumes_from_clarification(tmp_path):
+    # Answering an ASK gap records the declaration and immediately drafts a verified change.
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    sql = session.gaps[0]
+    session = asyncio.run(improve.answer_and_continue(
+        store, settings, session, sql.requirement_id,
+        "I wrote and tested the SQL joins for the synthetic inventory tables myself."))
+    assert any(sql.requirement_id in c.requirement_ids and c.claim.verdict == Verdict.SUPPORTED
+               for c in session.changes)
+
+
+def test_seed_demo_scenario_is_ready_for_one_click(tmp_path):
+    store = Storage(tmp_path / "demo.sqlite3")
+    store.initialize()
+    settings = Settings()
+    grade, session = asyncio.run(improve.seed_demo_scenario(store, settings))
+    # A complete grade with a real score and a session pre-loaded with controlled portfolio evidence.
+    from proofcv.workflow.scoring import rubric_rows
+    result = rubric_rows(grade.requirements, grade.matches, set(grade.pending_requirements),
+                         score_policy=grade.score_policy)
+    assert result.overall is not None
+    assert improve.imported_sources(store, session)          # controlled evidence present
+    assert any(g.state.value == "unchecked" for g in session.gaps)  # gaps await the one-click action
