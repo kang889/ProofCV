@@ -11,8 +11,8 @@ from proofcv.storage import Storage
 
 
 @asynccontextmanager
-async def connect(store: Storage, run_id: str, *, grade: bool = False):
-    extra = ["--grade"] if grade else []
+async def connect(store: Storage, run_id: str, *, grade: bool = False, improve: bool = False):
+    extra = ["--grade"] if grade else ["--improve"] if improve else []
     params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "proofcv.evidence.mcp_server", *extra, str(store.path), run_id], env={},

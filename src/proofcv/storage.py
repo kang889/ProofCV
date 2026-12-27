@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from proofcv.schemas import Draft, IntakeDraft, Profile, Run, Source
+from proofcv.schemas import Draft, ImprovementSession, IntakeDraft, Profile, Run, Source
 
 
 class Storage:
@@ -56,7 +56,15 @@ class Storage:
                     run_id TEXT NOT NULL REFERENCES runs(id), targets TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS tool_attempts_run ON tool_attempts(run_id);
-                PRAGMA user_version=4;
+                CREATE TABLE IF NOT EXISTS improvement (
+                    id TEXT PRIMARY KEY,
+                    original_grade_id TEXT NOT NULL REFERENCES runs(id),
+                    revision INTEGER NOT NULL,
+                    record TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS improvement_original
+                    ON improvement(original_grade_id);
+                PRAGMA user_version=5;
             """)
 
     def profile(self) -> Profile | None:
@@ -174,3 +182,40 @@ class Storage:
             return None
         draft = Draft.model_validate_json(row["draft"]) if row["draft"] else None
         return Run.model_validate_json(row["record"]), row["job"], draft
+
+    # --- R11 improvement session persistence (P1) -------------------------------------------------
+
+    def improvement_for(self, original_grade_id: str) -> ImprovementSession | None:
+        # Input: an original grade run id | Action: load the one session bound to it | Output: session or None.
+        with self.connect(readonly=True) as db:
+            row = db.execute("SELECT record FROM improvement WHERE original_grade_id=?",
+                             (original_grade_id,)).fetchone()
+        return ImprovementSession.model_validate_json(row[0]) if row else None
+
+    def create_improvement(self, session: ImprovementSession) -> ImprovementSession:
+        # Input: a new session | Action: insert exactly one per original grade (unique) | Output: it.
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO improvement VALUES (?, ?, ?, ?)",
+                       (session.id, session.original_grade_id, session.revision, session.model_dump_json()))
+        return session
+
+    def save_improvement(self, session: ImprovementSession, *, expected_revision: int) -> ImprovementSession:
+        # Input: a session + the revision the caller read | Action: optimistic-locked update that
+        # rejects stale concurrent writes (another tab) | Output: the saved session.
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT revision FROM improvement WHERE id=?", (session.id,)).fetchone()
+            if row is None:
+                raise ValueError("The improvement session no longer exists.")
+            if row[0] != expected_revision:
+                raise ValueError("This improvement session changed in another session. Reload it.")
+            db.execute("UPDATE improvement SET revision=?, record=? WHERE id=?",
+                       (session.revision, session.model_dump_json(), session.id))
+        return session
+
+    def run_source_ids(self, run_id: str) -> set[str]:
+        # Input: a run id | Action: read the exact sources authorised for it | Output: id set.
+        with self.connect(readonly=True) as db:
+            rows = db.execute("SELECT source_id FROM run_sources WHERE run_id=?", (run_id,)).fetchall()
+        return {row[0] for row in rows}

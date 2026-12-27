@@ -106,3 +106,31 @@ def test_r10_results_show_separate_behavioral_and_preference_groups(store, monke
     assert "Eligibility and other criteria" in subheaders
     # The qualitative groups are shown and never block the headline metric.
     assert any(m.label == "Resume match" for m in app.metric)
+
+
+def test_r11_results_offer_improvement_and_start_session(store, monkeypatch):
+    # R11 P6: on a complete grade, Results surfaces the improvement workflow and can start a session
+    # without affecting the original score.
+    _settings(store, monkeypatch)
+    _seed_resume(store)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
+    app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
+    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    assert app.session_state["stage"] == "Results"
+    assert any("Improve this resume" in s.value for s in app.subheader)
+    start = next(b for b in app.button if b.label == "Start improving")
+    start.click().run(timeout=30)
+    assert not app.exception
+    # A session now exists and the gap/evidence controls render.
+    run = store.load_run()[0]
+    # The most recent run is a grade; find the original grade and its session.
+    from proofcv.schemas import SourceType as _ST
+    grades = []
+    with store.connect(readonly=True) as db:
+        for row in db.execute("SELECT id, record FROM runs").fetchall():
+            from proofcv.schemas import Run as _Run
+            r = _Run.model_validate_json(row[1])
+            if r.mode == "grade" and store.improvement_for(r.run_id):
+                grades.append(r.run_id)
+    assert grades, "an improvement session should be created"
+    assert any("Add evidence" in str(getattr(e, "label", "")) for e in app.expander)

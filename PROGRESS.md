@@ -12,6 +12,37 @@
 - [ ] R11 P5 — checked document and actual regrade against the frozen rubric.
 - [ ] R11 P6 — [golden journey and regressions](docs/EVALUATION.md#r11-acceptance) plus [rendered checks](docs/UX.md#r11-screens).
 
+## R11 implementation — vertical slice delivered (2026-12-27)
+
+Baseline before work: `pytest` = **141 passed, 1 pre-existing failure** (`test_recovery_ui.py::test_timeout_keeps_local_review_available_after_reload`, a `StopIteration` because that superseded R4 recovery test drives `app.py` expecting the old intake workbench buttons that the current two-screen grade UI no longer wires in). That failure is unrelated to R11 and I did not change production code to chase it, since R11 mandates exactly two screens.
+
+After this work: `uv run --locked --no-sync pytest -p no:cacheprovider --basetemp .private/pytest-full -q` = **150 passed, 1 failed** (the same pre-existing `test_recovery_ui` failure). No regressions introduced.
+
+**What was built.** The R11 improvement-session spine on top of the existing grade graph, MCP transport, verifier, scorer and DOCX export — reusing those modules rather than rebuilding them.
+
+- **P1 (session persistence).** `schemas.py`: additive `ImprovementSession`, `GapDecision`, `ProposedChange`, `GapState`, `ReviewChoice` records; `Run.mode` extended with `"improve"`. `storage.py`: migration to `user_version=5` adding an `improvement` table (unique per original grade), with `improvement_for`, `create_improvement`, `save_improvement` (optimistic revision lock rejecting stale concurrent writes), `run_source_ids`. Legacy DBs open unchanged — the migration only adds a table and backfills nothing (verified: v5 + `improvement` present).
+- **P2 (consented evidence).** `workflow/improve.py::{add_portfolio_text, add_confirmation, revoke_source}` authorise a selected source to the **evidence run only** (never the grade run); revocation invalidates dependent gap decisions, proposed changes and approval. Evidence-run isolation is asserted by `test_evidence_run_is_isolated_from_grade`.
+- **P3 (investigate + route).** `evidence/mcp_server.py` gained a `--improve` mode exposing only the scoped read-only investigation tools (no bulk resume read); `mcp_client.connect(..., improve=True)`. `workflow/improve.py::investigate_gap` runs a real MCP `search_evidence` call over the pinned evidence and routes each gap to SUPPORTED / RELATED / ASK (one clarification question) / NONE_FOUND (a curated practice task) / BLOCKED. Isolation both ways is asserted by `test_r11_mcp.py`.
+- **P4 (defensible changes).** `propose_change` drafts one minimal cited line from the exact authorised spans and runs it through the existing independent `verify_claims`; only `SUPPORTED` lines become selectable. `approve` requires a selected change, re-verifies and freezes a content-addressed approval digest.
+- **P5 (export + regrade).** `export_and_regrade` renders the approved preview to DOCX, runs the existing `verify_docx` byte check, ingests the exact bytes as a new resume source, runs a fresh `mode="grade"` run against the **copied frozen rubric** over real MCP, and returns a `Comparison` joined by identical requirement IDs/maxima. The original grade score is never mutated (`test_original_score_never_changes`).
+- **P6 (two-screen UI + golden journey).** `ui/results.py` renders the improvement workflow on the existing Results screen (start session → add evidence → investigate/confirm/skip per gap → select/decline suggestions → preview → approve → export + before/after + DOCX download). Inputs and Results remain the only two screens.
+
+**Tests actually run (demo provider, real local MCP, no paid calls):**
+- `tests/integration/test_r11_improve.py` — **6 passed**: golden journey (grade → session → evidence → investigate → confirm → propose → approve → export → regrade → compare), original-score immutability, evidence-run isolation, stale-revision rejection, approve-requires-selection, revoke-invalidates-dependents.
+- `tests/integration/test_r11_mcp.py` — **2 passed**: `--improve` tool set is exactly the scoped investigation tools and excludes grade tools; unauthorised sources are unreachable.
+- `tests/integration/test_workspace_ui.py::test_r11_results_offer_improvement_and_start_session` — **1 passed** (AppTest): Results surfaces "Improve this resume" and starts a session.
+- Full suite rerun: **150 passed, 1 pre-existing failure**.
+
+**References / modules reused (no new dependencies).** Existing `workflow/grade.py` (`start_grade`, `run_grade`, `resume_snapshot`, `authorized_ids`), `workflow/verify.py` (`verify_claims`), `workflow/scoring.py` (`rubric_rows`), `evidence/mcp_client.py` + `evidence/mcp_server.py` (real stdio MCP, SDK v1.26), `evidence/index.py` (FTS5 search, exact span read), `export/docx.py` + `export/checks.py` (python-docx render + byte verification), `ingest/profile.py::add_document`. Primary sources are the ones already in `docs/R11_SOURCES.md` / `BUILD.md` (LangGraph, MCP Python SDK, python-docx, SQLite FTS5).
+
+**Development tools.** Used the repo-local `proofcv-verification` skill for provenance/scope/privacy gates. Graphify, Context7, UI/UX Pro Max, Frontend Design, Playwright CLI were not invoked in this session (not required to extend existing typed modules; availability unverified here). No installs.
+
+**Remaining limitations / open gates (honest):**
+- The pre-existing `test_recovery_ui` failure is still open; it targets superseded R4 workbench UI, not R11.
+- `propose_change` currently drafts by reusing the most relevant cited excerpt verbatim (demo-safe and verifier-enforced). A live-model drafting path through `workflow/drafting.py` session adapters is not yet wired; live investigation/drafting/verification remain **unvalidated against a real model** (no paid calls were made).
+- The improvement graph uses a deterministic shortlist + a single real MCP `search_evidence` call per gap, not yet a multi-turn model-directed LangGraph loop with `read_span`/`inspect_repo_file`/`get_contribution_evidence` tool selection. GitHub repo discovery/attribution (full P2) and PDF regrade export are not yet wired into the improvement path.
+- Playwright rendered checks, LibreOffice PDF conversion in the improvement path, and live-model end-to-end were not exercised.
+
 **Planning inspection.** Used the repository verification instructions, direct GitHub source inspection, pinned dependencies and upstream references. The Graphify connector returned no authorised repository. Local Graphify, Context7, UI/UX Pro Max and Playwright CLI were unavailable here. External design and LangChain skills were not invoked. Recheck [tool availability](docs/AGENT_TOOLS.md) in the implementation environment. No installation, paid calls, browser or runtime test suite for this documentation change.
 
 Planning checks against the staging copy: `git diff --cached --check` and a Python repository-manifest check for relative links, Markdown anchors, phase coverage, referenced test paths and matching development skill copies. These checks do not establish runtime behavior.

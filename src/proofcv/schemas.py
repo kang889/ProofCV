@@ -243,8 +243,75 @@ class Run(Record):
     budgets: dict = Field(default_factory=dict)
     usage: dict = Field(default_factory=dict)
     status: Literal["extracted", "partial", "investigated", "review", "approved", "exported"] = "extracted"
-    mode: Literal["investigate", "grade"] = "investigate"
+    # R11: "improve" tags the separate evidence run; "grade" covers both the original and the regrade.
+    mode: Literal["investigate", "grade", "improve"] = "investigate"
     warnings: tuple[str, ...] = ()
     extraction: dict = Field(default_factory=dict)
     pending_requirements: tuple[str, ...] = ()
     investigation_resumes: int = 0
+
+
+# --- R11 improvement session records (P1) ---------------------------------------------------------
+# Additive, persisted as validated JSON in the `improvement` table. Legacy runs never create one.
+
+class GapState(StrEnum):
+    UNCHECKED = "unchecked"          # not yet investigated in this revision
+    SUPPORTED = "supported"          # evidence found; a change can be proposed
+    RELATED = "related"              # only transferable/related evidence
+    ASK = "ask"                      # ambiguous ownership; one question offered
+    CONFIRMED = "confirmed"          # candidate answered; declaration recorded
+    NONE_FOUND = "none_found"        # completed search, no evidence; practice task offered
+    SKIPPED = "skipped"              # user skipped this gap in this revision
+    BLOCKED = "blocked"              # unavailable / over budget / invalid
+
+
+class GapDecision(Record):
+    requirement_id: str
+    state: GapState = GapState.UNCHECKED
+    refs: tuple[str, ...] = Field(default=(), max_length=16)   # evidence span IDs observed
+    reason: str = Field(default="", max_length=600)
+    question: str = Field(default="", max_length=400)
+    next_action: str = Field(default="", max_length=600)
+    checked: bool = False                                      # a completed (not partial) search
+    revision: int = 0
+
+
+class ReviewChoice(StrEnum):
+    PROPOSED = "proposed"
+    SELECTED = "selected"
+    DECLINED = "declined"
+    EDITED = "edited"
+
+
+class ProposedChange(Record):
+    change_id: str = Field(default_factory=new_id)
+    requirement_ids: tuple[str, ...] = Field(default=(), max_length=10)
+    anchor: str = Field(default="", max_length=180)           # stable section+entry the edit targets
+    operation: Literal["insert", "replace"] = "insert"
+    original_text_hash: str = ""                              # for replace, hash of the line replaced
+    claim: Claim
+    choice: ReviewChoice = ReviewChoice.PROPOSED
+    revision: int = 0
+
+
+class ImprovementSession(Record):
+    id: str = Field(default_factory=new_id)
+    original_grade_id: str
+    evidence_run_id: str = ""
+    revised_grade_id: str = ""
+    rubric_hash: str
+    original_hash: str
+    manifest_hash: str = ""                                   # selected evidence source manifest
+    model: str
+    prompt_version: str = "r11"
+    revision: int = 0
+    phase: Literal["grading", "investigating", "review", "verifying",
+                   "ready_for_approval", "approved", "rendering", "comparing", "done"] = "investigating"
+    status: Literal["active", "waiting_for_user", "partial", "blocked", "failed"] = "active"
+    active_requirement_id: str = ""
+    pending_reason: str = Field(default="", max_length=400)
+    gaps: tuple[GapDecision, ...] = ()
+    changes: tuple[ProposedChange, ...] = ()
+    approval: str = ""                                        # digest of approved preview
+    docx_sha256: str = ""
+    comparison_state: Literal["", "pending", "ready", "failed"] = ""
