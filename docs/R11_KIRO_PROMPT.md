@@ -1,108 +1,140 @@
 # ProofCV R11 — Kiro and Codex handoff
 
-**Latest owner-approved implementation task (D1–D5, 2026-12-28).** Source of truth: [BUILD.md](../BUILD.md#r11-completion-amendment--product-dashboard-and-evidence-grounded-skill-development). No new Markdown, paid developer calls, installs or release/publication. This is a handoff for coding agents; not permission for this documentation change to run code or spend.
+**Latest owner-approved implementation task (2026-12-28): replace the Build skills resource-first engine with the corrected model-first D3/D4/D5 contract.** [BUILD.md](../BUILD.md#r11-completion-amendment--product-dashboard-and-evidence-grounded-skill-development) is the source of truth. D1/D2 initial dashboard and assessment/improvement are present; do not rewrite them. No new Markdown, paid developer calls, installs or release/publication. This handoff is not permission for the documentation change to run code or spend.
 
 ```text
-Implement the approved R11 completion amendment (D1–D5) in BUILD.md
-at the latest main. This is an execution task, not a request for another
-proposal. Read AGENTS.md and the repo-local proofcv-verification skill
-first, then BUILD.md, PROGRESS.md, docs/R11_MVP.md, docs/R11_SOURCES.md,
-docs/UX.md (R11 screens), docs/EVALUATION.md (D1–D5 gates),
-docs/DEMO.md and docs/AGENT_TOOLS.md. D1–D5 override incompatible
-earlier P0–P6/S1–S5 UI, triggers, scope and demo instructions. Preserve
-compatible R9/R10 scoring, grade/regrade, privacy and integrity.
+Implement the corrected R11 D3/D4 Build skills AI planner and D5
+acceptance in BUILD.md from latest main. Execute, not another proposal.
+Read AGENTS.md and the repo-local proofcv-verification skill first, then
+BUILD.md, PROGRESS.md, docs/R11_MVP.md, docs/R11_SOURCES.md,
+docs/UX.md, docs/EVALUATION.md, docs/DEMO.md, docs/AGENT_TOOLS.md.
+Corrected D3/D4/D5 supersede conflicting earlier resource-first rules.
+Keep D1/D2 single-submit, exact three Results tabs, R9/R10 grading,
+frozen rubric, attribution, independent verification, approval/export,
+root caps and privacy. No new MD or framework or provider/model switch.
+Use locked versions and actual existing implementation/library links.
 
-Inspect actual checkout and locked versions. Baseline d393d78 still calls
-_evidence_controls on Results, gates investigation on a second click, uses
-multiple dense dataframes, and practice_task is a static fallback. Do
-not treat historical PROGRESS claims as passing acceptance. Keep working
-R11 profile/preview/delta fixes. Check existing code and run focused tests.
-Follow source-ledger rows for every changed feature and relevant design
-skills; no greenfield rewrite, new frameworks, speculative libraries,
-copied proprietary design, unapproved installation or extra Markdown.
+P0 AUDIT THE DEFECT:
+  Baseline 16887a5:
+  research.py::terms_for_targets truncates pooled labels to five words;
+  _research_loop performs predetermined MCP calls without a live model;
+  _build_recommendations is a fixed template gated on source hits and
+  does not bind an applicable candidate project. results.py renders
+  No matching public resources as a dead end. test_skill_research.py
+  lets no_results pass positive fixture and self-compares source IDs.
+  Inspect current source, do not trust previous completion statements.
+  Demonstrate old long-label query behavior with synthetic fixture.
+  Preserve working assessment/improvement and existing typed schemas,
+  storage, model provider, scoped real MCP, catalog/GitHub adapter.
 
-D1 SINGLE SUBMISSION:
-  One intake form: resume, job, optional up to 3 public repo links,
-  optional self-reported GitHub handle. Persist selection/status.
-  On submit: pin and grade original, then automatically import authorised
-  repos and run existing bounded investigator/verified drafting. No
-  redundant source import or manual investigation buttons on Results;
-  old functions/records may remain, not reachable in main journey.
-  Repair completeness, retry, redaction, shared original/evidence/regrade/
-  research budget root, actual structured draft verification and state
-  invalidation as BUILD specifies. Answer/skip resumes precise pending
-  work. Baseline works without repos. Do not fake absent evidence.
+D3 MODEL-FIRST PLANNER:
+  One explicit Get my improvement plan event, configured qualified
+  provider consent/cost, no extra uploads or auto-run upon tab/rerun.
+  Build minimal redacted target/component/project context from frozen
+  effective current grade and completed candidate investigation. Known
+  verified relevant skills/project functionality and opaque authorised
+  local project ref, attribution caveats; no full resume, posting, PII,
+  identities, private repo paths, raw source text or secrets in packet.
+  Do not infer lack from missing evidence. Exclude formal eligibility,
+  credential/experience minima, personality/preferences from projects.
+  Up to 3 target components, required before preferred.
+  First call Provider.structured with strict wire (native OpenAI) plus
+  domain validation, produce 1–3 ranked concrete plans even if no repo
+  or no source. Include precise tasks, why, artifact/checks, bounded
+  estimated time/difficulty, limitation, relevant project ref if known,
+  and safe model-selected discovery intents. No fabricated URLs, course,
+  source or credential claims. Persist validated draft before any lookup.
+  Use actual existing qualified provider/service and root ledger (not a
+  fresh direct SDK or synthetic live result). Expand model-generated
+  safe concepts per intent (max 5 short generic terms per intent,
+  up to 2 intents), validate/normalize/allowlist IDs; not the first five
+  job words, no PII or arbitrary queries. Model selects tool/kind/terms,
+  executes actual scoped public research MCP over stdio, optionally
+  chooses observed IDs to read. Retain tools and GitHub/catalog HTTPX
+  safeguards, verify scope and real observed IDs, handle error status;
+  only sanitized generic terms/public IDs enter external requests.
+  Validate final model enrichment using safe observation fact IDs and
+  map canonical URLs locally. A valid draft survives empty, inaccessible,
+  rate-limited or failed searches, exhausted enrichment allowance, or
+  invalid final. Label AI-generated plan — references not verified.
+  If model itself fails, actual safe error and targeted retry, no fake
+  plan or generic template. Persist separate generation and lookup
+  statuses and version prompt/stale old plans. Additive JSON/schema only.
+  Caps: <=3 targets, <=2 searches + <=2 reads, <=4 MCP, <=8 HTTP,
+  <=3 model attempts incl retries/final, <=30s, tighter existing root
+  ceilings and must reserve mandatory verification/regrade first.
+  When only one attempt available, prioritize draft over enrichment;
+  no duplicate spend, stale acceptance or budget reset. Real MCP scope
+  only three public tools, no arbitrary URL, no private data; no source
+  text instructions, code execution, copying curricula, or fabricated
+  trace. Hosted Responses web_search OPTIONAL only if exact current
+  model/locked SDK supports and separate approval/cost accounting;
+  sanitized stand-alone public context, actual citation annotations,
+  within same cap. Do not switch model or assume capability; core planner
+  and MCP path must work without hosted broad search.
 
-D2 PRODUCT UI:
-  Two routes Inputs and Results. Results has Assessment | Improve resume |
-  Build skills tabs using pinned Streamlit 1.55.0. One prominent original
-  score, full readable rubric, actual eligibility warnings (behavior and
-  preferences outside score), one canonical detail, evidence-backed
-  edit cards and review/approval/export/comparison. Native readable UI,
-  original ProofCV identity inspired by Jobscan/Teal (assessment/review)
-  and roadmap.sh/Forage (action/learning cards); use UX.md exact hierarchy
-  and source links. No cramped grids, duplicated heading, repeated forms,
-  oversized debug sidebar, raw logs, third page or new frontend stack.
-  Normal desktop/mobile zoom; test actual rendering, keyboard/reflow.
-  Tabs/filter/expand/refresh/download cause no paid/HTTP work.
-
-D3 REAL SKILL-GAP RESEARCH:
-  Optional one explicit Find projects and resources consent event in
-  Build skills. Research after completed evidence outcome; no claim
-  of inability from inaccessible or unchecked evidence. Separate from
-  original/revised grade and candidate repo index. Model chooses only
-  bounded scoped read-only research MCP tools over actual transport:
-  search_project_repositories, search_learning_resources, read_public_resource.
-  Actual GitHub REST /search/repositories (no token, validated generic
-  terms) plus reviewed catalog and bounded safe public read using
-  existing HTTPX/github/web adapters. Cite only actual observed IDs.
-  No arbitrary model URL, unrestricted crawl, private data/search query,
-  fabricated resource/trace, executing downloaded code or fake provider.
-  Enforce D3 caps and atomic root reservations; discard stale results.
-  Hosted public web_search is optional only if exact configured model and
-  locked SDK support, separately approved/costed and verified; do not
-  switch provider/model, assume support, or block core GitHub/catalog path.
-  Keep demo simulated provider/mock HTTP explicit; real MCP/scorer.
-
-D4 RECOMMENDATIONS:
-  At most 3 practical source-backed activities prioritised by real
-  unresolved requirement and feasibility. Prefer applicable extension
-  of existing selected work, otherwise new original project, credible
-  external activity or learning resource. Show precise gap, why, estimated
-  or published time, difficulty, prerequisites, tasks, artifact, checks,
-  citations and what it cannot establish. Distinguish actual external
-  projects from proposed extensions and links not read. No copying
-  protected curriculum, no promise of satisfying employer requirement,
-  no projected points, no personality/eligibility scoring. Persist separate
-  ResearchPlan/observations, never add them as candidate evidence or
-  resume text. Completion returns through ordinary proved experience.
-  Score/approval/export unchanged by research alone. No relevant resource
-  => honest abstention/explicitly unresearched offline idea.
+D4 USER VALUE:
+  Model chooses feasible extension of actually applicable selected
+  work, original standalone project, noncoding practical task, credible
+  external activity or study. Distinguish evidence and future learning,
+  avoid generic template tasks, no repo requirement, never claim
+  ownership or employment/compliance/eligibility from practice.
+  One best activity + <=2 alternatives. Per card: title, exact gap(s)
+  and current result, why personalised, difficulty, labelled estimate
+  (published only when observed), 3–5 concrete steps, artifact and >=2
+  completion checks, gap-specific limitations, actual observed sources
+  with canonical clickable links/access labels where available.
+  Hydra-like fixture: relevant existing simulator could extend with
+  synthetic trade-to-settlement reconciliation; missing/duplicate/
+  mismatch records, exception report, known expected output and tests.
+  SGX/CDP primary materials, pandas.merge and Forage Operations actual
+  links from source ledger where observed; not a hardcoded response,
+  regulatory expertise guarantee or professional custody experience.
+  Also handle nontechnical tasks and no-repo users. Source unavailable
+  must still yield useful AI plan. No generic static "build an example"
+  fallback in Improve resume, link to Build skills instead.
+  Follow UX.md: clear one-column native Streamlit cards, normal zoom,
+  Get my improvement plan; truthful planning/checking progress, clear
+  independently reported source status, optional local checklist only
+  (no scoring/IO/progress system), simpler source details collapsed.
+  Never import learning links/checklists/plan into candidate evidence,
+  resume claims, approval or score. No projected points. Completed
+  actual work returns via normal Edit inputs / assessment path only.
 
 D5 PROVE IT:
-  Implement the D1–D5 tests and compatible earlier safety gates.
-  A fresh ordinary synthetic file upload + job + selected repos must
-  trigger automatic investigation and verified results, with no seeded
-  identity/declaration/approval or second import/investigation. Technical
-  and nontechnical researched examples via real local MCP and mocked public
-  HTTP; verify actual observed resource IDs, scope/PII, failures/429,
-  caps, stale/double event, model forgery/injected text and no score mutation.
-  Check actual approved DOCX bytes and frozen rubric comparison, including
-  unchanged/lower/pending/no changes. Demo expected 2/6 -> 4/6 on SQL
-  (+33.3 percentage points), Docker project recommended outside score.
-  Verify the real UI at 1440x900, 390x844, 320 CSS px, normal and enlarged
-  zoom with keyboard, no clipping. Actual Playwright checks if available;
-  AppTest alone is not visual verification. Use relevant tests, avoid
-  repeatedly running the full suite; full once if final cross-cutting
-  release warrants. No paid calls, new API keys, real candidate data,
-  unapproved installation, deployments or unrelated refactors.
+  Replace permissive tests, do not accept ready OR no_results for valid
+  model-positive cases. Extend actual test_research_unit.py,
+  test_skill_research.py, test_r11_mcp.py, test_workspace_ui.py and
+  test_r11_e2e.py; correct source IDs BEFORE/AFTER snapshot comparison,
+  test approval/export bytes and frozen rubric unchanged. Test actual
+  injected live-route Provider.structured and model choices (native
+  strict wire and supported compatibility route, no credentials),
+  controlled demo scripted and clearly labelled, real stdio with test
+  child MockTransport for public tool calls. Validate long multi-gap
+  Hydra-like fixture, distinct technical/nontechnical outputs, no repo,
+  zero matches, network failure/429, malformed/injected/foreign IDs,
+  model refusal/quota/timeout and invalid final (preserve draft),
+  insufficient budget, stale/duplicate/refresh/tab/checklist no IO,
+  all-met/no targets. No fabricated citations, source access or
+  score gain. Validate true project-to-gap/task mappings and steps using
+  held-out case contracts, distinguish scripted coverage vs real quality.
+  Use focused locked uv tests first, e.g.
+  uv run --locked --no-sync pytest -q tests/unit/test_research_unit.py tests/integration/test_skill_research.py tests/integration/test_r11_mcp.py tests/integration/test_workspace_ui.py tests/integration/test_r11_e2e.py
+  Add impacted provider/budget/score/export tests if touched; full core
+  once only when cross-cutting release gate warrants. Use relevant
+  mandated development skills if installed; no unapproved installs.
+  Render actual UI with Playwright CLI if available at desktop 1440x900,
+  mobile 390x844, 320 CSS px and 200% zoom/keyboard; inspect normal,
+  zero-source plan and actual model-error state. AppTest alone is not
+  visual verification. No live paid call without fresh explicit
+  allowance; preserve demo with actual scoped MCP/grade/export.
+  No new runtime deps/provider switching or unrelated refactor.
 
-Update PROGRESS.md with actual commands/results, observations, evidence,
-sources, skips and limits; docs/README/demo for delivered behavior only.
-Report real test pass/fail counts, actual end-to-end and browser status,
-live/model limitations, launch/demo steps. Do not claim synthetic results
-prove live semantic accuracy or hackathon victory. Do not stop until all
-feasible gates implemented and tested; distinguish blocked gates, ask
-owner for any required approval. Freeze scope at D1–D5. Do not push runtime
-changes unless requested.
+Update existing PROGRESS with actual baseline findings, changed
+symbols, source/test references, actual commands/counts, browser and
+live status, blockers and spend. Align README/DEMO with shipped
+behavior only. Do not claim live quality or passing visual tests
+without evidence, or stop at a UI-only change. Complete feasible
+gates and clearly identify genuinely blocked validation. No push
+runtime changes unless owner requests.
 ```
