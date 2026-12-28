@@ -46,7 +46,8 @@ def run_grade_journey(store, settings, resume_source_id, job_text, job_source_id
 
 
 def grade_inputs_view(store, settings, draft):
-    st.header("ProofCV")
+    # D2: one ProofCV brand header (app.py renders st.title); this page carries only a page heading.
+    st.header("Assess your resume")
     st.caption("Assess your resume against a job and find evidence-backed improvements. "
                "Your resume and the job posting are all you need.")
     problem = provider_block(settings)
@@ -129,21 +130,23 @@ def _analyse(store, settings, draft, upload, job_text, repos="", account=""):
     if graded is None:
         return
     store.save_intake(store.intake().model_copy(update={"run_id": graded.run_id, "job": None}))
-    # Start the improvement session and import any explicitly entered repositories (optional).
-    try:
-        session = improve.start_session(store, settings, graded.run_id)
-        results = improve.add_repositories(store, session, repos, account=account.strip())
-        for name, ok, message in results:
-            (st.success if ok else st.warning)(f"{name}: {message}")
-    except WorkflowError as exc:
-        st.warning(str(exc))   # a repo problem never blocks the useful resume-only assessment
+    # D1: one submit triggers assessment, repository import and the automatic gap investigation.
+    from proofcv.workflow.improve import grade_complete
+    if grade_complete(graded):
+        try:
+            with st.status("Reading selected repositories and checking gaps…", expanded=False) as status:
+                _, report = asyncio.run(improve.auto_investigate(store, settings, graded.run_id,
+                                                                 repos_text=repos, account=account.strip()))
+                status.update(label="Assessment and improvement suggestions ready", state="complete")
+        except WorkflowError as exc:
+            st.warning(str(exc))  # a repo/agent problem never blocks the useful resume-only assessment
     st.session_state["show_saved_run"] = True
     go("Results")
 
 
 def results_view(store, settings, run, posting):
-    st.header("Resume assessment")
     if run is None or run.mode != "grade":
+        st.header("Resume assessment")
         st.info("Upload a resume and paste a job posting to see your resume match.")
         if st.button("Go to inputs"):
             go("Inputs")
@@ -151,8 +154,30 @@ def results_view(store, settings, run, posting):
     policy = run.score_policy
     r10 = policy == "resume-evidence-v2"
     result = rubric_rows(run.requirements, run.matches, set(run.pending_requirements), score_policy=policy)
+    from proofcv.workflow.improve import grade_complete
 
-    # 1. Prominent Resume match headline + points + counts (R9.4 / R10.4).
+    # D2 common header: match headline, met/unresolved counts, important eligibility alerts and a
+    # single screen-level Edit inputs — all shown once above the three tabs.
+    _results_header(store, settings, run, result, r10)
+
+    # D2: exactly three Results views; default to Assessment for a new run.
+    tabs = st.tabs(["Assessment", "Improve resume", "Build skills"])
+    with tabs[0]:
+        _assessment_tab(store, run, result, r10, posting)
+    with tabs[1]:
+        if grade_complete(run) and result.scored_total:
+            _improvement_section(store, settings, run)
+        else:
+            st.info("Finish the assessment above before improving the resume.")
+    with tabs[2]:
+        if grade_complete(run) and result.scored_total:
+            _build_skills_tab(store, settings, run, result)
+        else:
+            st.info("Complete the assessment to see a skill-development plan.")
+
+
+def _results_header(store, settings, run, result, r10):
+    st.header("Resume assessment")
     headline, points = st.columns([1, 2], vertical_alignment="center")
     with headline:
         if result.overall is None:
@@ -167,7 +192,10 @@ def results_view(store, settings, run, posting):
                      f"{result.earned:g} of {result.maximum} points so far (partial).")
         else:
             earned = int(result.earned) if result.earned == int(result.earned) else result.earned
-            st.write(f"**{earned} of {result.maximum} points** across {result.scored_total} scored requirements.")
+            met = sum(1 for r in result.rows if r.scored and not r.pending and _is_met(run, r.requirement_id))
+            unresolved = result.scored_total - met
+            st.write(f"**{earned} of {result.maximum} points** · {met} fully met · "
+                     f"{unresolved} not fully evidenced.")
         counts = " · ".join(f"{name} {n}" for name, n in result.counts.items())
         if counts:
             st.caption(counts)
@@ -178,41 +206,45 @@ def results_view(store, settings, run, posting):
     else:
         st.caption("Previous scoring policy. Resume match reflects only what this resume states against the pasted "
                    "posting. It is not an employer ATS score or interview prediction.")
+    # Important eligibility alerts stay visible outside the tabs.
+    for row in result.rows:
+        if row.category.value == "eligibility" and "not" in (row.assessment or "").casefold():
+            st.warning(f"Eligibility · {row.label}: {row.assessment}")
     if result.pending:
         st.warning(f"{result.pending} requirement(s) are still Pending. The score appears once every "
                    "scored requirement is assessed.")
         problem = provider_problem(_grade_provider(store, settings, run), run)
         if st.button("Retry unfinished requirements", disabled=bool(problem)):
             _retry(store, settings, run)
+    if st.button("Edit inputs"):
+        go("Inputs")
 
+
+def _is_met(run, requirement_id):
+    match = next((m for m in run.matches if m.requirement_id == requirement_id), None)
+    return match is not None and match.status.value == "direct"
+
+
+def _assessment_tab(store, run, result, r10, posting):
     if r10:
         selected = _r10_sections(store, run, result)
     else:
         selected = _legacy_sections(run, result)
     if selected is not None:
         _detail(store, run, selected)
-
-    # R11: the improvement workflow lives on the Results screen, only when the baseline is complete.
-    from proofcv.workflow.improve import grade_complete
-    if grade_complete(run) and result.scored_total:
-        _improvement_section(store, settings, run)
-
-    with st.expander("How it was assessed"):
+    with st.expander("Sources and assessment details"):
         usage = run.usage.get("grading", {})
-        st.write(f"Policy · {policy}")
+        st.write(f"Policy · {run.score_policy}")
         st.write(f"Model grading calls · {usage.get('grade_batches', 0)}")
         st.write(f"Resume evidence follow-up tool calls · {usage.get('tool_calls', 0)}")
         excluded = len([r for r in result.rows if not r.scored])
         st.write(f"Non-scored requirements (behavioral / preference / eligibility / context) · {excluded}")
         st.caption("Your resume evidence was read locally over a scoped evidence service. No external sources "
-                   "were used.")
+                   "were used for the assessment.")
         if usage.get("error"):
             st.caption(f"Note · {usage['error'].replace('_', ' ')}")
         with st.expander("Job posting"):
             st.text(posting, width="stretch")
-
-    if st.button("Edit inputs"):
-        go("Inputs")
 
 
 def _legacy_sections(run, result):
@@ -345,85 +377,57 @@ def _retry(store, settings, run):
 # --- R11 improvement workflow on the Results screen (coordinated single action) -------------------
 
 def _improvement_section(store, settings, run):
-    from proofcv.schemas import GapState, ReviewChoice
     from proofcv.workflow import improve
 
-    st.divider()
-    st.subheader("Improve this resume")
-    st.caption("Add evidence you can truthfully back up, then let the agent investigate the gaps. Only text you "
-               "approve into the exported document can change the score — adding evidence never adds points on its own.")
     session = store.improvement_for(run.run_id)
     if session is None:
-        if st.button("Start improving", type="primary"):
-            _call(lambda s: improve.start_session(store, settings, run.run_id), None)
+        st.info("No improvement session yet. Re-run the assessment from Inputs to investigate gaps.")
         return
 
     labels = {r.requirement_id: r.label for r in run.requirements}
 
-    # 3. Optional supporting evidence — add + persistent imported-source confirmation list.
-    _evidence_controls(store, settings, session)
-
-    # One coordinated primary action (replaces per-gap Investigate/Suggest buttons).
-    pending = [g for g in session.gaps if g.state == GapState.UNCHECKED]
-    st.markdown("**Find evidence and suggest improvements**")
-    if pending:
-        st.caption(f"{len(pending)} requirement(s) not yet met directly. The agent will investigate your "
-                   "authorised evidence over scoped tools, draft cited changes and verify them.")
-        if st.button("Find evidence and suggest improvements", type="primary", key=f"imp-run-{session.id}"):
+    # D1/D2: investigation ran automatically on submit. No add-evidence forms and no manual
+    # "Find evidence" button on the normal path — only a bounded Continue/Retry when work is unfinished.
+    from proofcv.schemas import GapState
+    unchecked = [g for g in session.gaps if g.state == GapState.UNCHECKED]
+    blocked = [g for g in session.gaps if g.state == GapState.BLOCKED]
+    if unchecked or blocked:
+        n = len(unchecked) + len(blocked)
+        st.caption(f"{n} requirement(s) still need investigation (budget-bounded or a transient failure).")
+        if st.button("Continue investigating", key=f"imp-cont-{session.id}"):
             _run_investigation(store, settings, session)
-    else:
-        st.caption("All gaps investigated. Answer any question below, review the suggestions, then approve.")
 
-    # 4. Agent investigation findings (grouped by outcome, readable).
+    # Clarification questions + verified suggestions (the core of this tab).
     _findings(store, settings, session, labels)
-
-    # 5. Suggested resume improvements (original vs revised wording).
     if session.changes:
         _suggestions(store, settings, session, labels, run)
+    else:
+        st.info("No verified changes found yet. Answer any question above, or see the Build skills tab "
+                "for ways to develop the missing experience.")
 
-    # 6 + 7. Preview, approve, export, before/after.
+    # Preview, approve, export, before/after.
     if improve.selected_changes(session):
         _preview_and_export(store, settings, session, labels)
     elif session.changes:
         st.info("Select at least one suggestion above to preview and approve the revised resume.")
 
+    _source_details(store, session)
 
-def _evidence_controls(store, settings, session):
+
+def _source_details(store, session):
+    # D2: read-only, collapsed confirmation of what was imported — never an add/import form.
     from proofcv.workflow import improve
-    with st.expander("Add supporting evidence (optional)", expanded=not session.changes):
-        st.caption("A public page or repository, or pasted text. A URL alone is not proof of ownership.")
-        portfolio = st.text_input("Portfolio URL or pasted text", key=f"imp-port-{session.id}",
-                                  help="A public HTTPS link is fetched and parsed; anything else is treated as text.")
-        if st.button("Add portfolio evidence", key=f"imp-add-{session.id}"):
-            _call(lambda s: improve.add_portfolio(store, s, portfolio), session)
-        repo = st.text_input("GitHub repository (owner/repo or URL)", key=f"imp-repo-{session.id}")
-        account = st.text_input("Your GitHub username (optional, for contribution attribution)",
-                               key=f"imp-acct-{session.id}",
-                               help="Only signed commits by this account are used to attribute work.")
-        if st.button("Add GitHub repository", key=f"imp-addrepo-{session.id}"):
-            with st.status("Fetching the public repository…", expanded=False) as status:
-                try:
-                    improve.add_github_repo(store, session, repo, account=account.strip())
-                    status.update(label="Repository indexed", state="complete")
-                    st.rerun()
-                except WorkflowError as exc:
-                    status.update(label="Could not add the repository", state="error")
-                    st.error(str(exc))
-
-    # Persistent confirmation of what was successfully imported, with a real content preview.
     sources = improve.imported_sources(store, session)
-    if sources:
-        st.caption("Imported evidence (indexed and searchable):")
+    with st.expander("Candidate sources"):
+        if not sources:
+            st.caption("No repositories were imported. The assessment stands on the resume alone. "
+                       "To add repositories, use Edit inputs.")
+            return
         for src in sources:
-            with st.container(border=True):
-                head, action = st.columns([5, 1], vertical_alignment="center")
-                head.markdown(f"**{src.title}** · {src.kind.replace('_', ' ')} · {src.span_count} span(s)")
-                if src.preview:
-                    head.caption(f"“{src.preview}”")
-                if action.button("Remove", key=f"imp-rm-{src.source_id}"):
-                    _call(lambda s: improve.revoke_source(store, s, src.source_id), session)
-    else:
-        st.caption("No supporting evidence added yet. The assessment above already stands on its own.")
+            st.markdown(f"**{src.title}** · {src.kind.replace('_', ' ')} · {src.span_count} searchable excerpt(s)")
+            if src.preview:
+                st.caption(f"“{src.preview}”")
+        st.caption("To change or remove a repository, use Edit inputs.")
 
 
 def _run_investigation(store, settings, session):
@@ -469,31 +473,19 @@ def _findings(store, settings, session, labels):
             label = labels.get(gap.requirement_id, gap.requirement_id)
             with st.container(border=True):
                 human = {GapState.RELATED: "related evidence only",
-                         GapState.NONE_FOUND: "not shown in the sources checked",
-                         GapState.BLOCKED: "evidence service unavailable — retry",
+                         GapState.NONE_FOUND: "not evidenced in your sources",
+                         GapState.BLOCKED: "evidence service unavailable — use Continue investigating",
                          GapState.SKIPPED: "skipped by you"}[gap.state]
                 st.markdown(f"**{label}** · {human}")
                 if gap.reason:
                     st.caption(gap.reason)
                 if gap.next_action:
                     st.caption(f"Suggested next step · {gap.next_action}")
-                if gap.state in {GapState.NONE_FOUND, GapState.RELATED, GapState.BLOCKED}:
-                    if st.button("Re-investigate", key=f"imp-reinv-{gap.requirement_id}"):
-                        _call(lambda s: _reopen(store, s, gap.requirement_id), session)
 
 
 async def improve_answer(store, settings, session, requirement_id, answer):
     from proofcv.workflow import improve
     return await improve.answer_and_continue(store, settings, session, requirement_id, answer)
-
-
-def _reopen(store, session, requirement_id):
-    # Reset one gap to UNCHECKED so the next investigation run re-examines it.
-    from proofcv.schemas import GapDecision
-    gaps = tuple(GapDecision(requirement_id=g.requirement_id) if g.requirement_id == requirement_id else g
-                 for g in session.gaps)
-    return store.save_improvement(session.model_copy(update={"gaps": gaps, "revision": session.revision + 1}),
-                                  expected_revision=session.revision)
 
 
 def _suggestions(store, settings, session, labels, run):
@@ -564,3 +556,92 @@ def _call(fn, *args):
         st.rerun()
     except WorkflowError as exc:
         st.error(str(exc))
+
+
+# --- D3/D4 Build skills tab ------------------------------------------------------------------------
+
+def _build_skills_tab(store, settings, run, result):
+    from proofcv.workflow import research
+    st.caption("Develop the experience this job asks for. Learning plans never change your resume score — "
+               "they are future work. Add verified evidence through Edit inputs once you have it.")
+
+    targets = research.build_skill_targets(store, run.run_id)
+    # Separate hard eligibility / preference (never a 'skill gap') from demonstrable qualification gaps.
+    if targets:
+        st.markdown("**Not fully evidenced qualifications**")
+        for target in targets:
+            st.write(f"• {target.label} · {target.priority} · {target.status.replace('_', ' ')}")
+    else:
+        st.info("No confirmed skill gaps to research right now. Either every scored requirement is met, or "
+                "the gaps still need investigation on the Improve resume tab.")
+
+    plan = store.research_for(run.run_id)
+    stale = plan is not None and research.is_stale(store, plan)
+    if stale:
+        st.warning("Your inputs or gaps changed since this plan was researched. Search again for a fresh plan.")
+
+    # One explicit research event = consent to generic public search and model cost.
+    st.caption("Search public resources using generic skill terms; no resume, job text or repository "
+               "identity is sent to search. Uses your configured model and may cost credits.")
+    label = "Find projects and resources" if plan is None or stale else "Search again"
+    if st.button(label, key=f"research-{run.run_id}", disabled=not targets):
+        with st.status("Researching public projects and resources…", expanded=True) as status:
+            try:
+                plan = asyncio.run(research.run_research(store, settings, run.run_id))
+                status.update(label="Research complete", state="complete")
+            except WorkflowError as exc:
+                status.update(label="Research could not complete", state="error")
+                st.error(str(exc))
+                return
+            st.rerun()
+
+    if plan is None:
+        return
+    _render_research_plan(store, run, plan)
+
+
+def _render_research_plan(store, run, plan):
+    labels = {r.requirement_id: r.label for r in run.requirements}
+    if plan.status == "no_targets":
+        st.info(plan.notes or "No confirmed skill gaps to research.")
+        return
+    if not plan.recommendations:
+        reason = {"no_results": "No matching public resources were found for these skills.",
+                  "unavailable": "Public resources could not be read. Try again later.",
+                  "budget_exhausted": "The research budget was exhausted."}.get(plan.status, plan.notes)
+        st.info(reason or "No researched recommendations are available.")
+        return
+    st.markdown("**Recommended activities** (future work · not scored)")
+    obs_by_id = {o.resource_id: o for o in plan.observations}
+    for rec in plan.recommendations:
+        with st.container(border=True):
+            st.markdown(f"**{rec.title}**")
+            gaps = ", ".join(labels.get(k, k) for k in rec.target_requirement_ids)
+            st.caption(f"Addresses · {gaps} · {rec.type.replace('_', ' ')} · {rec.difficulty} · "
+                       f"{rec.estimated_hours} ({rec.time_label})")
+            if rec.offline:
+                st.caption("Offline practice idea — not researched.")
+            st.write(rec.why_relevant)
+            if rec.tasks:
+                st.markdown("Tasks:")
+                for task in rec.tasks:
+                    st.write(f"• {task}")
+            if rec.artifact:
+                st.caption(f"Deliverable · {rec.artifact}")
+            if rec.acceptance_checks:
+                st.caption("Completion criteria · " + "; ".join(rec.acceptance_checks))
+            # Real clickable references from actual observed resources.
+            for ref in rec.source_refs:
+                obs = obs_by_id.get(ref)
+                if obs and obs.url:
+                    access = {"read": "read", "catalog_only": "link", "metadata_only": "metadata only",
+                              "unavailable": "could not check"}.get(obs.access, obs.access)
+                    st.markdown(f"🔗 [{obs.title or obs.url}]({obs.url}) · {obs.publisher} · {access}")
+                    if obs.notes:
+                        st.caption(obs.notes)
+            if rec.limitation:
+                st.caption(f"⚠ {rec.limitation}")
+    with st.expander("Research details"):
+        st.caption(f"Search terms (generic, no PII) · {', '.join(plan.terms) or 'none'}")
+        st.caption(f"Resources observed · {len(plan.observations)}")
+        st.caption("Learning plans are never added to your resume evidence or score.")

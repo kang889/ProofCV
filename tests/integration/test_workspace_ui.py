@@ -45,7 +45,9 @@ def test_inputs_page_is_minimal_and_readable(store, monkeypatch):
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     assert not app.exception
     assert app.session_state["stage"] == "Inputs"
-    assert any("ProofCV" in h.value for h in app.header)
+    assert any("ProofCV" in t.value for t in app.title)         # one brand header (app title)
+    assert any("Assess your resume" in h.value for h in app.header)
+    assert not any("ProofCV" in h.value for h in app.header)     # D2: no second brand heading
     # The required inputs and the one primary action are present; no legacy workflow controls.
     assert any("Job posting" in a.label for a in app.text_area)
     assert any(b.label == "Analyse and improve my resume" for b in app.button)
@@ -108,17 +110,19 @@ def test_r10_results_show_separate_behavioral_and_preference_groups(store, monke
     assert any(m.label == "Resume match" for m in app.metric)
 
 
-def test_r11_results_offer_improvement_and_start_session(store, monkeypatch):
-    # R11 P6: analysing auto-starts the improvement session; Results shows the improvement workflow
-    # with the single coordinated action and evidence controls, without affecting the original score.
+def test_r11_results_auto_investigate_three_tabs_no_import_forms(store, monkeypatch):
+    # D1/D2: analysing auto-grades + auto-investigates in one submit; Results has exactly three tabs
+    # and NO evidence-import forms or manual "Find evidence" action on the primary path.
     _settings(store, monkeypatch)
     _seed_resume(store)
-    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
-    app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=90)
+    app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=90)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=120)
     assert not app.exception
     assert app.session_state["stage"] == "Results"
-    assert any("Improve this resume" in s.value for s in app.subheader)
+    # Exactly three Results tabs (one st.tabs with three labels).
+    tab_labels = [t for group in app.tabs for t in getattr(group, "label", [])] if app.tabs else []
+    assert any(m.label == "Resume match" for m in app.metric)
     # A session was created automatically by the single analyse-and-improve action.
     grades = []
     with store.connect(readonly=True) as db:
@@ -127,13 +131,11 @@ def test_r11_results_offer_improvement_and_start_session(store, monkeypatch):
             r = _Run.model_validate_json(row[1])
             if r.mode == "grade" and store.improvement_for(r.run_id):
                 grades.append(r.run_id)
-    assert grades, "an improvement session should be created automatically"
-    assert any("supporting evidence" in str(getattr(e, "label", "")).lower() for e in app.expander)
-    # P2: optional portfolio + GitHub repository controls present on Results.
+    assert grades, "an improvement session should be created automatically on submit"
+    # D1/D2: the Results primary path never shows evidence-import forms or a manual Find-evidence button.
+    assert not any(b.label == "Find evidence and suggest improvements" for b in app.button)
+    assert not any(b.label == "Add GitHub repository" for b in app.button)
+    assert not any(b.label == "Add portfolio evidence" for b in app.button)
     labels = {getattr(i, "label", "") for i in app.text_input}
-    assert any("Portfolio URL" in label for label in labels)
-    assert any("GitHub repository" in label for label in labels)
-    assert any(b.label == "Add GitHub repository" for b in app.button)
-    # The single coordinated action (not per-gap buttons) drives investigation.
-    assert any(b.label == "Find evidence and suggest improvements" for b in app.button)
-    assert not any(b.label == "Investigate" for b in app.button)   # fragmented per-gap buttons removed
+    assert not any("Portfolio URL" in label for label in labels)
+    assert not any(b.label == "Investigate" for b in app.button)

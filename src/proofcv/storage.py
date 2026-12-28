@@ -64,7 +64,15 @@ class Storage:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS improvement_original
                     ON improvement(original_grade_id);
-                PRAGMA user_version=5;
+                CREATE TABLE IF NOT EXISTS research (
+                    id TEXT PRIMARY KEY,
+                    original_grade_id TEXT NOT NULL REFERENCES runs(id),
+                    revision INTEGER NOT NULL,
+                    record TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS research_original
+                    ON research(original_grade_id);
+                PRAGMA user_version=6;
             """)
 
     def profile(self) -> Profile | None:
@@ -219,3 +227,21 @@ class Storage:
         with self.connect(readonly=True) as db:
             rows = db.execute("SELECT source_id FROM run_sources WHERE run_id=?", (run_id,)).fetchall()
         return {row[0] for row in rows}
+
+    # --- D3/D4 research plan persistence (isolated from grade/evidence) ---------------------------
+
+    def research_for(self, original_grade_id: str):
+        # Input: an original grade id | Action: load the one research plan bound to it | Output: plan or None.
+        from proofcv.schemas import ResearchPlan
+        with self.connect(readonly=True) as db:
+            row = db.execute("SELECT record FROM research WHERE original_grade_id=?",
+                             (original_grade_id,)).fetchone()
+        return ResearchPlan.model_validate_json(row[0]) if row else None
+
+    def save_research(self, plan):
+        # Input: a research plan | Action: upsert exactly one per original grade | Output: the plan.
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR REPLACE INTO research VALUES (?, ?, ?, ?)",
+                       (plan.id, plan.original_grade_id, plan.revision, plan.model_dump_json()))
+        return plan

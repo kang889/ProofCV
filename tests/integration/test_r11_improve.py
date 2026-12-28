@@ -426,7 +426,10 @@ def test_seed_demo_scenario_is_ready_for_one_click(tmp_path):
     sources = improve.imported_sources(store, session)
     assert sources and sources[0].kind == "repo"             # controlled GitHub evidence, not a seeded declaration
     assert sources[0].span_count >= 1
-    assert any(g.state.value == "unchecked" for g in session.gaps)  # gaps await the one-click action
+    # D1: the demo investigated automatically on submit — a clarification or suggestion already exists
+    # (no gap is left UNCHECKED waiting for a manual "Find evidence" action).
+    assert not any(g.state.value == "unchecked" for g in session.gaps)
+    assert any(g.state.value == "ask" for g in session.gaps) or session.changes
 
 
 def test_ordinary_upload_exports_without_preseeded_profile(tmp_path):

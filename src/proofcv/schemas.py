@@ -316,3 +316,62 @@ class ImprovementSession(Record):
     docx_sha256: str = ""
     comparison_state: Literal["", "pending", "ready", "failed"] = ""
     profile_json: str = ""                                    # pinned confirmed Profile for export/render
+
+
+# --- D3/D4 skill-gap research records (isolated from grading and candidate evidence) --------------
+# Additive. Research is future work, never candidate evidence: a ResearchPlan never writes to
+# run_sources, Claim, grade matches or export lists, and never adds points.
+
+class ResourceObservation(Record):
+    resource_id: str
+    kind: Literal["example", "project", "simulation", "documentation"]
+    publisher: str = Field(default="", max_length=180)
+    title: str = Field(default="", max_length=240)
+    url: str = Field(default="", max_length=600)
+    version: str = ""                                         # pinned commit/version if read
+    content_hash: str = ""
+    access: Literal["read", "metadata_only", "catalog_only", "unavailable"] = "catalog_only"
+    summary: str = Field(default="", max_length=600)          # our own short paraphrase of observed facts
+    origin: Literal["github_search", "catalog", "web"] = "catalog"
+    notes: str = Field(default="", max_length=400)            # access/license caveats
+
+
+class Recommendation(Record):
+    recommendation_id: str = Field(default_factory=new_id)
+    target_requirement_ids: tuple[str, ...] = Field(default=(), max_length=3)
+    missing_components: tuple[str, ...] = Field(default=(), max_length=6)
+    type: Literal["extend_existing_project", "new_practice_project",
+                  "existing_external_activity", "study_resource"] = "new_practice_project"
+    title: str = Field(min_length=1, max_length=200)
+    why_relevant: str = Field(default="", max_length=600)
+    difficulty: Literal["beginner", "intermediate", "advanced"] = "intermediate"
+    estimated_hours: str = Field(default="", max_length=60)   # estimate or provider-published, labelled
+    time_label: Literal["estimate", "published", "unknown"] = "estimate"
+    prerequisites: tuple[str, ...] = Field(default=(), max_length=5)
+    tasks: tuple[str, ...] = Field(default=(), max_length=5)
+    artifact: str = Field(default="", max_length=400)
+    acceptance_checks: tuple[str, ...] = Field(default=(), min_length=0, max_length=6)
+    source_refs: tuple[str, ...] = Field(default=(), max_length=6)   # ResourceObservation IDs
+    limitation: str = Field(default="", max_length=400)
+    candidate_project_ref: str = ""                           # local only; selected repo/project id
+    status: Literal["not_started"] = "not_started"
+    offline: bool = False                                     # True => labelled offline idea, not researched
+
+
+class ResearchPlan(Record):
+    id: str = Field(default_factory=new_id)
+    original_grade_id: str
+    comparison_grade_id: str = ""
+    rubric_hash: str
+    manifest_hash: str = ""
+    gap_fingerprint: str = ""
+    model: str
+    prompt_version: str = "r11-research"
+    revision: int = 0
+    consent_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    status: Literal["active", "no_targets", "no_results", "budget_exhausted",
+                    "unavailable", "ready", "stale"] = "active"
+    observations: tuple[ResourceObservation, ...] = ()
+    recommendations: tuple[Recommendation, ...] = ()
+    terms: tuple[str, ...] = ()                               # sanitized generic search terms used
+    notes: str = Field(default="", max_length=600)

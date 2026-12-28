@@ -60,17 +60,20 @@ def test_completed_grade_and_session_survive_reload(store, monkeypatch):
     assert reopened.session_state["stage"] == "Results"
     assert any(m.label == "Resume match" for m in reopened.metric)  # score still shown after refresh
     assert store.improvement_for(grade.run_id) is not None          # session preserved
-    assert any("Improve this resume" in s.value for s in reopened.subheader)
+    # D2: the three Results tabs are present; no re-import form on reload.
+    assert any(b.label == "Edit inputs" for b in reopened.button)
+    assert not any(b.label == "Add GitHub repository" for b in reopened.button)
 
 
 def test_resume_only_path_is_useful_without_evidence(store, monkeypatch):
     # The original assessment is useful with no optional evidence; the improvement block is optional.
     _settings(store, monkeypatch)
     _seed_resume(store)
-    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
-    app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=90)
+    app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=90)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=120)
     assert not app.exception
     assert any(m.label == "Resume match" for m in app.metric)
-    # The improvement workflow is available (session auto-started) but never required to see the score.
-    assert any("Improve this resume" in s.value for s in app.subheader)
+    # The score is useful on its own; the improvement session auto-started but is never required.
+    grade = next(r for r in _grade_runs(store) if r.mode == "grade")
+    assert store.improvement_for(grade.run_id) is not None

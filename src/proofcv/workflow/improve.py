@@ -576,6 +576,26 @@ async def run_investigation(store, settings, session: ImprovementSession) -> tup
                                         tuple(steps))
 
 
+async def auto_investigate(store, settings, original_grade_id: str, repos_text: str = "",
+                           account: str = "", transport=None) -> tuple[ImprovementSession | None, "InvestigationReport | None"]:
+    # D1: one coordinated event after a completed grade — start/reuse the isolated session, import
+    # only the explicitly selected public repos, then run the bounded investigation automatically.
+    # Input: completed original grade id + optional repo field | Action: session + import + investigate
+    # | Output: (session, report) or (None, None) when no scorable gap work is needed.
+    grade = store.load_run(original_grade_id)
+    if grade is None or not grade_complete(grade[0]):
+        return None, None  # incomplete baseline: no repo fetch, no agent work (D1 pending state)
+    session = start_session(store, settings, original_grade_id)
+    if repos_text and repos_text.strip():
+        add_repositories(store, session, repos_text, account=account, transport=transport)
+        session = store.improvement_for(original_grade_id)
+    # No scorable gap to investigate (all met / zero scorable): skip needless evidence work.
+    if not any(g.state == GapState.UNCHECKED for g in session.gaps) and not any(
+            g.state == GapState.CONFIRMED for g in session.gaps):
+        return session, InvestigationReport(0, 0, 0, 0, 0, ("All scored requirements are already met.",))
+    return await run_investigation(store, settings, session)
+
+
 async def answer_and_continue(store, settings, session: ImprovementSession, requirement_id: str,
                               answer: str) -> ImprovementSession:
     # Clarification resume: record the declaration, then immediately draft+verify a change for it.
@@ -846,6 +866,10 @@ async def seed_demo_scenario(store, settings):
     # attributable evidence — not a pre-seeded declaration.
     session = add_github_repo(store, session, DEMO_REPO, account=DEMO_ACCOUNT,
                               transport=_demo_github_transport())
+    # D1: one submit is enough — investigate automatically so Results shows suggestions/clarifications
+    # without a second "Find evidence" action.
+    session = store.improvement_for(grade.run_id)
+    session, _ = await run_investigation(store, settings, session)
     return grade, session
 
 

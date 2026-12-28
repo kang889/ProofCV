@@ -116,3 +116,53 @@ class EvidenceTools:
             else:
                 results.append({"span_id": span_id, "error": "span_unavailable"})
         return results[:8]
+
+
+# --- D3/D4 research tools (isolated: no candidate resume/source/repo access) ----------------------
+
+TermId = Annotated[int, Field(ge=0, le=4)]
+ResourceId = Annotated[str, Field(pattern=r"^[A-Za-z0-9._-]{1,120}$")]
+
+
+class ResearchTools:
+    """Scoped read-only public-resource research tools. The vetted term allowlist comes from the
+    persisted ResearchPlan (sanitized generic nouns only). No candidate resume, source, repository
+    content or grade access. The model selects term IDs and a kind; Python builds every query."""
+
+    def __init__(self, store: Storage, run_id: str, *, transport=None):
+        self.store = store
+        self.run_id = run_id          # here run_id is the original grade id the plan is keyed to
+        self.transport = transport    # injected httpx transport for tests; None => real network
+
+    def _terms(self, term_ids: list[int]) -> list[str]:
+        plan = self.store.research_for(self.run_id)
+        allow = list(plan.terms) if plan else []
+        picked = [allow[i] for i in dict.fromkeys(term_ids) if 0 <= i < len(allow)]
+        return picked[:5]
+
+    def search_project_repositories(self, term_ids: list[TermId],
+                                    kind: Annotated[str, Field(pattern=r"^(example|project)$")]) -> list[dict]:
+        """Search public GitHub repositories by vetted generic terms (read-only, no arbitrary query)."""
+        from proofcv.workflow.research import github_repo_search
+        terms = self._terms(term_ids)
+        if not terms:
+            return [{"error": "no_valid_terms"}]
+        return github_repo_search(terms, kind, transport=self.transport)
+
+    def search_learning_resources(self, term_ids: list[TermId],
+                                  kind: Annotated[str, Field(pattern=r"^(project|simulation|documentation|any)$")]
+                                  ) -> list[dict]:
+        """Retrieve up to five reviewed catalog resources matching vetted generic terms."""
+        from proofcv.workflow.research_catalog import match_catalog
+        terms = self._terms(term_ids)
+        if not terms:
+            return [{"error": "no_valid_terms"}]
+        entries = match_catalog(frozenset(terms), kind)
+        return [{"resource_id": e.resource_id, "kind": e.kind, "publisher": e.publisher,
+                 "title": e.title, "url": e.url, "duration": e.duration, "access_note": e.access_note}
+                for e in entries] or [{"error": "no_match"}]
+
+    def read_public_resource(self, resource_id: ResourceId) -> dict:
+        """Read one public resource whose ID came from this research event (catalog or GitHub repo)."""
+        from proofcv.workflow.research import read_resource
+        return read_resource(self.store, self.run_id, resource_id, transport=self.transport)
