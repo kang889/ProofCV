@@ -20,32 +20,38 @@ frozen-rubric regrade. No external calls are made.
 
 ## 2. One-click demo scenario (recommended for judges)
 
-On **Inputs**, in the "Hackathon demo" box, click **Load one-click demo scenario**. This seeds:
+On **Inputs**, click **Try sample (demo)** (demo mode only). This seeds, through the real service path
+and a **mocked, offline GitHub transport** (no public network):
 
-- A synthetic resume (Python experience; no SQL or Docker evidence).
+- A synthetic resume (Python experience; no SQL or Docker).
 - A synthetic posting requiring **Python**, **SQL** and **Docker**.
-- Controlled evidence: a portfolio page plus a dated candidate declaration that attributes SQL work
-  to the candidate. Docker is deliberately left with **no** evidence.
+- A controlled public GitHub repository containing a SQL file and a **signed commit** attributing that
+  work to the demo account. Docker is deliberately left with **no** evidence.
 
-You land on **Results** with the original score.
+No candidate declaration or profile is pre-seeded to skip review.
+
+You land on **Results** with the original score (2/6 = 33.3%).
 
 ### Then click ONE button: **Find evidence and suggest improvements**
 
 The agent autonomously, over the real MCP transport:
 - investigates every unmet requirement,
-- finds the attributable SQL evidence and drafts a cited line, which is independently verified,
-- reports Docker as **not shown in the sources checked** with a practical next step,
-- pauses for a clarification question only when a contribution is genuinely ambiguous.
+- finds the GitHub-attributed SQL work and, because a resume line needs your own words, **asks you to
+  confirm your personal contribution** (the honest clarification pause),
+- reports Docker as **not shown in the sources checked** with a practical next step.
 
-Then: **Add to resume** → **Approve complete resume** → **Export and compare**.
+Answer the SQL question → a cited, independently verified suggestion appears → **Add to resume** →
+**Approve complete resume** → **Approve and export**.
 
-You see **Before 33.3% → After 66.7%**, regraded from the exported DOCX bytes against the identical
-rubric, plus a **Download revised resume (DOCX)** button.
+You see **Before 33.3% (2/6) → After 66.7% (4/6)**, regraded from the exported DOCX bytes against the
+identical rubric. The change (**+33.3 points**) is computed from underlying points, not by subtracting
+rounded percentages. A **Download revised resume (DOCX)** button is offered.
 
 ## 3. Manual journey (your own data)
 
-Inputs: upload a resume (PDF/DOCX/TXT), paste a posting, **Analyse resume**. On Results: **Start
-improving**, add a portfolio URL / `owner/repo` / pasted text, then the same single action above.
+Inputs is one form: upload a resume (PDF/DOCX/TXT), paste a posting, optionally list up to three public
+GitHub repos (one per line) and your GitHub username, then **Analyse and improve my resume**. Results
+shows the score and the improvement workflow directly — the same single action above.
 
 ## 4. What is real vs simulated
 

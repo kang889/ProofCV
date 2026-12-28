@@ -418,10 +418,163 @@ def test_seed_demo_scenario_is_ready_for_one_click(tmp_path):
     store.initialize()
     settings = Settings()
     grade, session = asyncio.run(improve.seed_demo_scenario(store, settings))
-    # A complete grade with a real score and a session pre-loaded with controlled portfolio evidence.
+    # A complete grade with a real score and a session pre-loaded with a controlled (mocked) repo.
     from proofcv.workflow.scoring import rubric_rows
     result = rubric_rows(grade.requirements, grade.matches, set(grade.pending_requirements),
                          score_policy=grade.score_policy)
     assert result.overall is not None
-    assert improve.imported_sources(store, session)          # controlled evidence present
+    sources = improve.imported_sources(store, session)
+    assert sources and sources[0].kind == "repo"             # controlled GitHub evidence, not a seeded declaration
+    assert sources[0].span_count >= 1
     assert any(g.state.value == "unchecked" for g in session.gaps)  # gaps await the one-click action
+
+
+def test_ordinary_upload_exports_without_preseeded_profile(tmp_path):
+    # BUILD acceptance risk: the normal upload path has no saved Profile. Export must still render
+    # with an identity derived from the resume and preserve every original resume line.
+    store = Storage(tmp_path / "upload.sqlite3")
+    store.initialize()
+    settings = Settings()
+    resume_text = "\n".join([
+        "Jordan Lee",
+        "jordan@example.test",
+        "Education: B.Sc. Computer Science, Example University, 2024.",
+        "Built a Python data pipeline for a class project.",
+        "Wrote and tested SQL joins on two synthetic tables.",
+    ])
+    posting = "Requirements\nRequired: Python\nRequired: SQL"
+    resume, _ = add_document(store, "jordan.txt", resume_text.encode(), SourceType.RESUME)
+    job, _ = add_document(store, "job.txt", posting.encode(), SourceType.JOB)
+    assert store.profile() is None                                   # NO seeded profile
+    run = asyncio.run(start_grade(store, settings, resume.source_id, posting, job_source_id=job.source_id))
+    provider = provider_for(settings, resume_snapshot(store, resume.source_id))
+    graded = asyncio.run(run_grade(store, run, provider))
+    store.save_run(graded)
+    session = improve.start_session(store, settings, graded.run_id)
+    # Every original resume line reaches the preview (nothing silently omitted).
+    preview = improve.preview_claims(store, session)
+    preview_text = " ".join(c.text for c in preview)
+    for line in ("Jordan Lee", "B.Sc. Computer Science", "Python data pipeline", "SQL joins"):
+        assert line in preview_text, f"missing original content: {line}"
+    # The pinned profile uses the resume identity, not a global/synthetic one.
+    profile = improve._session_profile(store, session)
+    assert profile.name == "Jordan Lee"
+
+
+def test_preview_preserves_multiline_and_long_spans(tmp_path):
+    # preview_claims must split (not drop) multiline and >500-char spans.
+    store = Storage(tmp_path / "ml.sqlite3")
+    store.initialize()
+    settings = Settings()
+    long_line = "Led " + "the migration of a large legacy service " * 20   # >500 chars
+    resume_text = "Line one about Python.\n" + long_line + "\nFinal line about SQL."
+    resume, _ = add_document(store, "r.txt", resume_text.encode(), SourceType.RESUME)
+    job, _ = add_document(store, "j.txt", b"Requirements\nRequired: Python", SourceType.JOB)
+    run = asyncio.run(start_grade(store, settings, resume.source_id,
+                                  "Requirements\nRequired: Python", job_source_id=job.source_id))
+    provider = provider_for(settings, resume_snapshot(store, resume.source_id))
+    graded = asyncio.run(run_grade(store, run, provider))
+    store.save_run(graded)
+    session = improve.start_session(store, settings, graded.run_id)
+    claims = improve.preview_claims(store, session)
+    joined = " ".join(c.text for c in claims)
+    assert "Line one about Python" in joined
+    assert "Final line about SQL" in joined               # content after the long line not dropped
+    assert "migration of a large legacy service" in joined  # the long line survives (wrapped)
+    assert all(len(c.text) <= 500 for c in claims)         # each rendered line fits the field
+
+
+def test_delta_is_computed_from_points_not_rounded_percentages(tmp_path):
+    # BUILD: the delta must come from underlying points/denominator, rounded once at display.
+    # Original 2/6 = 33.3%, revised 4/6 = 66.7%; exact delta is +33.3, never +33.4.
+    store, settings, grade = _graded_two_of_six(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    sql = next(g for g in session.gaps
+               if _label(store, session).get(g.requirement_id, "").casefold() == "sql")
+    session = improve.add_confirmation(store, session, sql.requirement_id,
+                                       "I wrote and tested SQL joins across two synthetic tables.")
+    session = asyncio.run(improve.propose_change(store, settings, session, sql.requirement_id))
+    session = improve.set_choice(store, session, session.changes[0].change_id, ReviewChoice.SELECTED)
+    session = improve.approve(store, session)
+    session, docx, comparison = asyncio.run(improve.export_and_regrade(store, settings, session))
+    assert comparison.original == 33.3 and comparison.revised == 66.7
+    assert comparison.delta == 33.3     # from points (4-2)/6*100, NOT 66.7-33.3=33.4
+
+
+def _label(store, session):
+    grade = store.load_run(session.original_grade_id)[0]
+    return {r.requirement_id: r.label for r in grade.requirements}
+
+
+def _graded_two_of_six(tmp_path):
+    # Python met (direct), SQL + Docker not met → 2/6 points, 33.3%.
+    store = Storage(tmp_path / "twosix.sqlite3")
+    store.initialize()
+    resume = "Wrote Python scripts for a synthetic inventory project."
+    posting = "Requirements\nRequired: Python\nRequired: SQL\nRequired: Docker"
+    r, original = add_document(store, "r.txt", resume.encode(), SourceType.RESUME)
+    j, _ = add_document(store, "j.txt", posting.encode(), SourceType.JOB)
+    settings = Settings()
+    run = asyncio.run(start_grade(store, settings, r.source_id, posting, job_source_id=j.source_id))
+    provider = provider_for(settings, resume_snapshot(store, r.source_id))
+    graded = asyncio.run(run_grade(store, run, provider))
+    store.save_run(graded)
+    return store, settings, graded
+
+
+def test_add_repositories_parses_dedupes_and_caps(tmp_path):
+    # S1: the multiline GitHub field is normalised (≤3 distinct, strict syntax), invalid lines are
+    # visibly rejected, and a blank field does nothing — while the resume-only path stays useful.
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    # Blank field: no imports, no network.
+    assert improve.add_repositories(store, session, "") == []
+    session = store.improvement_for(grade.run_id)
+    # Invalid host and an over-limit list with a duplicate.
+    text = "\n".join([
+        "https://example.com/not/github",          # invalid host
+        "owner/alpha", "owner/alpha",              # duplicate -> one
+        "owner/beta", "owner/gamma", "owner/delta",  # with alpha that's 4 distinct -> delta skipped
+    ])
+    results = improve.add_repositories(store, session, text, transport=_fail_transport())
+    names = {name for name, _, _ in results}
+    assert any("not/github" in n for n in names)                       # invalid surfaced
+    # At most three distinct repos are actually attempted as imports; the 4th is explicitly skipped.
+    skipped = [name for name, ok, msg in results if "at most three" in msg]
+    assert skipped == ["owner/delta"]                                  # 4th distinct repo capped
+    imported_attempts = [name for name, ok, msg in results
+                         if "valid public GitHub" not in msg and "at most three" not in msg]
+    assert len(imported_attempts) == 3                                 # alpha, beta, gamma (dedup applied)
+
+
+def _fail_transport():
+    import httpx
+    return httpx.MockTransport(lambda request: httpx.Response(404))
+
+
+def test_add_repositories_imports_valid_repo_with_mock(tmp_path):
+    # S1: a valid repo is imported with real indexed content and a pinned commit through the service.
+    import base64
+    import httpx
+    from proofcv.evidence.index import search
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    sha = "f" * 40
+
+    def respond(request):
+        path = request.url.path
+        if path.endswith("owner/tool"):
+            return httpx.Response(200, json={"private": False, "default_branch": "main"})
+        if "/commits/" in path:
+            return httpx.Response(200, json={"sha": sha, "commit": {"tree": {"sha": sha}}})
+        if "/git/trees/" in path:
+            return httpx.Response(200, json={"tree": [
+                {"type": "blob", "mode": "100644", "path": "q.sql", "size": 30}]})
+        return httpx.Response(200, json={"type": "file", "encoding": "base64",
+                                         "content": base64.b64encode(b"SELECT run_join();\n").decode()})
+
+    results = improve.add_repositories(store, session, "owner/tool", transport=httpx.MockTransport(respond))
+    assert results == [("owner/tool", True, "Imported and indexed.")]
+    session = store.improvement_for(grade.run_id)
+    _, span = search(store, session.evidence_run_id, "run_join")[0]
+    assert span.version == sha

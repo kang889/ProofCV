@@ -14,7 +14,30 @@
 
 ## R11 implementation — audit, defect repair and acceptance (2026-12-27)
 
-### Coordinated single-action workflow + hackathon demo (2026-12-27, final)
+### R11 final simplification (S1–S5, BUILD 751a807) — 2026-12-27
+
+Implemented the BUILD.md R11 "final simplification and hackathon release gate" amendment. Confirmed and fixed the concrete acceptance risks it named, and consolidated the journey to the two-screen, single-action contract.
+
+**Fixes to BUILD-flagged defects**
+- **Ordinary upload had no pinned profile.** `export_and_regrade`/render used the mutable global `store.candidate()`, so a fresh upload (no seeded profile) would export with the wrong or missing identity. Added `ImprovementSession.profile_json`, pinned at `start_session` via `_pinned_profile` (saved Profile if version matches, else `identity_suggestions` from the resume). `export_and_regrade` now uses `_session_profile`. Test: `test_ordinary_upload_exports_without_preseeded_profile`.
+- **`preview_claims` silently dropped content.** It skipped multiline and >500-char spans. Rewrote with `_preview_lines` to split every original span into renderable lines (wrapping long ones), so no original resume content is omitted. Test: `test_preview_preserves_multiline_and_long_spans`.
+- **Delta from rounded percentages (+33.4 bug).** `compare` now derives the delta from underlying earned points over the common denominator (`100*(after.earned-before.earned)/maximum`), rounded once at display — exact **+33.3** for 2/6→4/6. `Comparison` carries `original_points`/`revised_points`. Test: `test_delta_is_computed_from_points_not_rounded_percentages`.
+- **`.sql/.js/.jsx/.ts/.tsx` not indexable.** Extended `ingest/github.py` `SUFFIXES` with the R11 P2 reviewed text-only code extensions, preserving all secret/path/binary/size protections.
+
+**S1 — one intake form.** `grade_inputs_view` is a single `st.form` (`enter_to_submit=False`) with resume upload, job posting, an optional ≤3-line GitHub repositories field and an optional username. One primary button, "Analyse and improve my resume". Portfolio/webpage/paste import controls removed from the primary journey (kept on Results as optional + retained for compatibility). `add_repositories` normalises lines via `repo_name` (strict syntax, dedup, ≤3, invalid visibly rejected) and imports anonymously via `add_github_repo`; a blank field does no network. Tests: `test_add_repositories_parses_dedupes_and_caps`, `test_add_repositories_imports_valid_repo_with_mock`.
+
+**S2 — one coordinated action.** `_analyse` grades, then auto-starts the improvement session and imports any entered repos; a repo error never erases the baseline. `run_investigation` drives the whole gap loop; `answer_and_continue` resumes from a clarification. Live path keeps the real LangGraph grade graph, structured provider, MCP stdio tool-choice and independent verification.
+
+**S3 — compact Results.** Reorganised into the reading order: assessment → rubric → optional evidence (persistent imported-source list with real previews + remove) → agent findings (clarifications first) → suggestions (original vs added, "why supported") → preview/approve/export → points-based before/after → next steps. One primary action; no per-gap buttons; no redundant source forms.
+
+**S4 — approval & honest comparison.** Pinned profile at render; `preview_claims` preserves all original lines; approval is content-addressed; regrade over the exported DOCX bytes against the frozen rubric; delta from points.
+
+**S5 — demo & e2e.** `seed_demo_scenario` now imports a **controlled mocked GitHub repo** (signed commit attributing SQL) instead of seeding a declaration/profile. The demo routes SQL to a clarification the judge answers → verified suggestion; Docker stays missing. `test_r11_e2e.py` drives the whole journey through real UI controls including the clarification input.
+
+**Tests run (demo provider, real local MCP, mocked HTTP/GitHub, no paid calls):** impacted set `test_sources`, `test_intake`, `test_r11_improve`, `test_r11_mcp`, `test_r11_e2e`, `test_workspace_ui`, `test_recovery_ui`, `test_complete_resume`, `test_export` — all pass. End-to-end UI journey reaches **Original 2/6 (33.3%) → Revised 4/6 (66.7%), +33.3 pts** from the exported bytes.
+
+**Honest limits:** live-model path unvalidated (no paid calls). Playwright CLI not installed here (`playwright-cli not on PATH`), so rendered-browser visual/keyboard/viewport QA at 1440×900/390×844/320px is **not** done — AppTest is the functional harness. `_draft_line` still reuses a cited excerpt / the candidate's confirmation wording; a full session-aware structured drafting adapter around `drafting.py` for live code evidence is not yet wired. These are recorded, not claimed complete.
+
 
 Replaced the fragmented per-gap *Investigate* / *Suggest a change* buttons with **one coordinated
 action** — "Find evidence and suggest improvements" — that autonomously investigates every pending

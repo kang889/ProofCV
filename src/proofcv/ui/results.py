@@ -46,35 +46,44 @@ def run_grade_journey(store, settings, resume_source_id, job_text, job_source_id
 
 
 def grade_inputs_view(store, settings, draft):
-    st.header("Resume assessment")
-    st.caption("Upload your resume and paste a job posting. ProofCV compares the resume to this posting only.")
+    st.header("ProofCV")
+    st.caption("Assess your resume against a job and find evidence-backed improvements. "
+               "Your resume and the job posting are all you need.")
     problem = provider_block(settings)
 
-    if settings.provider == "demo":
-        with st.container(border=True):
-            st.markdown("**Hackathon demo** · synthetic data, no API key, real local MCP")
-            st.caption("Loads a sample resume, posting and controlled portfolio evidence, then jumps to Results. "
-                       "Model responses are simulated (demo mode); the MCP transport and scoring are real.")
-            if st.button("Load one-click demo scenario"):
-                _load_demo(store, settings)
+    # Single intake form: nothing runs until explicit submit; typing/expanding does no work.
+    with st.form("intake", clear_on_submit=False, enter_to_submit=False):
+        upload = st.file_uploader("Your resume (PDF, DOCX or TXT)", RESUME_TYPES,
+                                  help="Read locally. Contact details are not sent to the model.")
+        if draft.master:
+            st.caption(f"Selected resume · {draft.master.title}")
+        job_text = st.text_area("Job posting", value=draft.job_input, height=220, key="grade-job-input",
+                                help="Paste the full posting text, up to 20,000 characters.")
+        repos = st.text_area("GitHub repositories (optional)", height=90, key="grade-repos",
+                             help="Up to three public repos, one 'owner/repo' or URL per line. Submitting "
+                                  "authorises fetching only these public repos and sending redacted excerpts "
+                                  "to your configured provider. Leave blank to assess the resume alone.")
+        with st.expander("Your GitHub username (optional, for contribution attribution)"):
+            account = st.text_input("GitHub username", key="grade-account",
+                                    help="Only signed commits by this account are used to attribute work. "
+                                         "Self-reported; never inferred from a repository.")
+        submitted = st.form_submit_button("Analyse and improve my resume", type="primary",
+                                          disabled=bool(problem))
+    if submitted:
+        _analyse(store, settings, draft, upload, job_text, repos, account)
 
-    upload = st.file_uploader("1. Resume (PDF or DOCX)", RESUME_TYPES,
-                              help="We read the resume text locally. Contact details are not sent to the model.")
-    if draft.master:
-        st.caption(f"Selected resume · {draft.master.title}")
-    job_text = st.text_area("2. Job posting", value=draft.job_input, height=240,
-                            key="grade-job-input",
-                            help="Paste the full posting text, up to 20,000 characters.")
-    analyse = st.button("Analyse resume", type="primary", disabled=bool(problem))
-    if analyse:
-        _analyse(store, settings, draft, upload, job_text)
+    # Secondary actions outside the form (never trigger analysis on rerun).
+    if settings.provider == "demo":
+        st.caption("Demo mode · model responses are simulated; the MCP transport, scoring and export are real.")
+        if st.button("Try sample (demo)"):
+            _load_demo(store, settings)
 
 
 def _load_demo(store, settings):
     from proofcv.workflow import improve
     with st.status("Loading the synthetic demo…", expanded=False) as status:
         try:
-            grade, _ = asyncio.run(improve.seed_demo_scenario(store, settings))
+            improve.seed_demo_scenario_sync(store, settings)
             status.update(label="Demo ready", state="complete")
             st.session_state["show_saved_run"] = True
             go("Results")
@@ -93,11 +102,12 @@ def provider_block(settings):
     return ""
 
 
-def _analyse(store, settings, draft, upload, job_text):
-    from proofcv.ingest.intake import import_input, load_intake
+def _analyse(store, settings, draft, upload, job_text, repos="", account=""):
+    from proofcv.ingest.intake import attach, import_input, load_intake
+    from proofcv.workflow import improve
     draft = load_intake(store) if store.intake() else draft
     if not upload and not draft.master:
-        st.error("Upload a readable PDF or DOCX resume to continue.")
+        st.error("Upload a readable PDF, DOCX or TXT resume to continue.")
         return
     if not job_text.strip():
         st.error("Paste the job posting text to continue.")
@@ -107,21 +117,28 @@ def _analyse(store, settings, draft, upload, job_text):
         if item.status != "ready":
             st.error(item.notice or "That resume could not be read. Try a text-based PDF, DOCX or TXT file.")
             return
-        from proofcv.ingest.intake import attach
         draft = attach(draft, item)
         store.save_intake(draft)
     job = import_input(store, "job", "text", job_text)
     if job.status not in {"ready", "needs_review"}:
         st.error(job.notice or "That job posting could not be read. Paste the posting text and try again.")
         return
-    from proofcv.ingest.intake import attach
     draft = attach(draft, job)
     store.save_intake(draft.model_copy(update={"job_input": job_text}))
     graded = run_grade_journey(store, settings, draft.master.source_id, job.preview, job.source_id)
-    if graded is not None:
-        store.save_intake(store.intake().model_copy(update={"run_id": graded.run_id, "job": None}))
-        st.session_state["show_saved_run"] = True
-        go("Results")
+    if graded is None:
+        return
+    store.save_intake(store.intake().model_copy(update={"run_id": graded.run_id, "job": None}))
+    # Start the improvement session and import any explicitly entered repositories (optional).
+    try:
+        session = improve.start_session(store, settings, graded.run_id)
+        results = improve.add_repositories(store, session, repos, account=account.strip())
+        for name, ok, message in results:
+            (st.success if ok else st.warning)(f"{name}: {message}")
+    except WorkflowError as exc:
+        st.warning(str(exc))   # a repo problem never blocks the useful resume-only assessment
+    st.session_state["show_saved_run"] = True
+    go("Results")
 
 
 def results_view(store, settings, run, posting):
@@ -528,10 +545,13 @@ def _preview_and_export(store, settings, session, labels):
         after = "N/A" if comparison.revised is None else f"{comparison.revised:.1f}%"
         delta = "" if comparison.delta is None else f"  ({comparison.delta:+.1f} pts)"
         cols = st.columns(2)
-        cols[0].metric("Original", before)
-        cols[1].metric("Revised", after + delta if delta else after)
+        cols[0].metric("Original", before,
+                       help=f"{comparison.original_points:g} of {comparison.maximum} points")
+        cols[1].metric("Revised", after, delta=delta or None)
+        cols[1].caption(f"{comparison.revised_points:g} of {comparison.maximum} points")
         st.caption("The revised document was regraded against the original frozen rubric from the exported bytes. "
-                   "A lower score is valid — the comparison is honest, not inflated.")
+                   "The change is computed from points, not rounded percentages. A lower score is valid — the "
+                   "comparison is honest, not inflated.")
     if docx is not None:
         st.download_button("Download revised resume (DOCX)", docx, file_name="resume.docx",
                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

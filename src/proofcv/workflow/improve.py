@@ -12,7 +12,7 @@ from proofcv.evidence import mcp_client
 from proofcv.evidence.index import read_span, source_spans
 from proofcv.ingest.profile import add_document
 from proofcv.schemas import (
-    Claim, Draft, GapDecision, GapState, ImprovementSession, Ownership, ProposedChange, Requirement,
+    Claim, Draft, GapDecision, GapState, ImprovementSession, Kind, Ownership, ProposedChange, Requirement,
     ReviewChoice, Run, SourceType, Status, Verdict, digest, new_id,
 )
 from proofcv.workflow.grade import authorized_ids, resume_snapshot, run_grade
@@ -75,9 +75,24 @@ def start_session(store, settings, original_grade_id: str) -> ImprovementSession
         original_grade_id=original_grade_id, evidence_run_id=evidence_run.run_id,
         rubric_hash=rubric_fingerprint(grade), original_hash=digest(snapshot.original),
         manifest_hash=manifest_hash((resume_id, job_id)), model=provider.identity,
-        gaps=initial_gaps(store, grade),
+        gaps=initial_gaps(store, grade), profile_json=_pinned_profile(store, snapshot).model_dump_json(),
     )
     return store.create_improvement(session)
+
+
+def _pinned_profile(store, snapshot):
+    # Pin a confirmed Profile for export/render that is independent of the mutable global
+    # store.candidate(): prefer a saved Profile with the same version, else derive identity from the
+    # resume text so the ordinary upload path (no seeded profile) still exports with the right header.
+    from proofcv.ingest.intake import identity_suggestions
+    from proofcv.schemas import Profile
+    saved = store.profile()
+    if saved is not None and saved.version == snapshot.version:
+        return saved
+    hint = identity_suggestions(snapshot.original)
+    links = tuple(l for l in hint["links"])[:4]
+    return Profile(version=snapshot.version, sources=snapshot.sources, original=snapshot.original,
+                   name=hint["name"] or "Candidate", contact=hint["contact"], links=links)
 
 
 def initial_gaps(store, grade: Run) -> tuple[GapDecision, ...]:
@@ -319,7 +334,61 @@ async def _investigate(store, settings, session, evidence_run, requirement, prov
     scope = {"seen": seen[requirement.requirement_id], "queries": queries[requirement.requirement_id]}
     accepted = validate_assessment(store, evidence_run, scope, requirement,
                                    raw_findings or {"findings": {}}, incomplete=False)
-    return _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any)
+    decision = _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any)
+    # Demo attribution: a signed-commit ownership span plus its changed implementation file together
+    # establish authorship. demo_turn cites only one; pair them so validate_assessment accepts the
+    # genuine GitHub-attributed contribution (never a bare account or signature alone).
+    if demo and decision.state in {GapState.NONE_FOUND, GapState.ASK}:
+        paired = _demo_attributed_finding(store, evidence_run, requirement,
+                                          seen[requirement.requirement_id])
+        if paired is not None:
+            return paired.model_copy(update={"revision": session.revision + 1})
+    return decision
+
+
+def _demo_attributed_finding(store, evidence_run, requirement, seen_ids) -> GapDecision | None:
+    # Pair a signed-commit ownership span (observed) with a changed implementation span from the SAME
+    # repo, so the attribution is grounded in real evidence: commit → repo → implementation file. The
+    # implementation span is read exactly from the authorised repo the ownership span came from.
+    from proofcv.workflow.investigate import validate_assessment
+    labels = set(_tok(" ".join(_alts(requirement))))
+    owner = owner_source = None
+    for span_id in seen_ids:
+        found = read_span(store, evidence_run.run_id, span_id, exact=True)
+        if found and found[1].evidence_kind == Kind.OWNERSHIP and labels & set(_tok(found[1].excerpt)):
+            owner, owner_source = span_id, found[0].source_id
+            break
+    if owner is None:
+        return None
+    # Find an implementation span in the same repo whose content relates to the requirement.
+    impl = next((span.span_id for source, span in source_spans(store, evidence_run.run_id, (SourceType.REPO,))
+                 if source.source_id == owner_source and span.evidence_kind != Kind.OWNERSHIP), None)
+    if impl is None:
+        return None
+    seen = list(dict.fromkeys([*seen_ids, impl]))
+    raw = {"findings": {label: {"status": "direct", "span_ids": [owner, impl],
+                                "ownership": "unknown", "rationale":
+                                "A signed commit and the changed file attribute this work to you.",
+                                "gap": "", "eligibility": "unknown"}
+                        for label in _alts(requirement)}}
+    accepted = validate_assessment(store, evidence_run, {"seen": seen, "queries": []},
+                                   requirement, raw, incomplete=False)
+    best = next((accepted[label] for label in _alts(requirement)
+                 if accepted.get(label) and accepted[label].status == Status.DIRECT), None)
+    if best is None:
+        return None
+    # The repo shows attributable activity, but a resume line still needs the candidate's own words.
+    # Route to a clarification so the candidate confirms their contribution, which becomes the
+    # verifiable statement — never auto-authored from code the candidate did not phrase.
+    return GapDecision(requirement_id=requirement.requirement_id, state=GapState.ASK,
+                       refs=tuple(dict.fromkeys(best.span_ids))[:8], checked=True,
+                       reason="A signed commit and the changed file in your repository relate to this requirement.",
+                       question=f"In one sentence, what did you personally build or test for “{requirement.label}”?")
+
+
+def _alts(requirement):
+    from proofcv.workflow.investigate import alternatives
+    return alternatives(requirement)
 
 
 def _demo_or_native_findings(args, requirement):
@@ -571,18 +640,36 @@ def _section_for(text: str) -> str:
     return "Experience"
 
 
+def _preview_lines(text: str) -> list[str]:
+    # Split a stored span into renderable resume lines: never drop content. Newlines become separate
+    # lines; a very long line is wrapped at word boundaries into <=480-char pieces.
+    out = []
+    for raw in text.splitlines() or [text]:
+        line = raw.strip()
+        if not line:
+            continue
+        while len(line) > 480:
+            cut = line.rfind(" ", 0, 480)
+            cut = cut if cut > 200 else 480
+            out.append(line[:cut].strip())
+            line = line[cut:].strip()
+        if line:
+            out.append(line)
+    return out
+
+
 def preview_claims(store, session: ImprovementSession) -> tuple[Claim, ...]:
-    # P4: complete ordered preview = original resume blocks (as claims) + selected additions.
-    # Every original line is preserved verbatim; only the section heading is inferred.
+    # P4: complete ordered preview = EVERY original resume line (verbatim, nothing silently dropped)
+    # + the selected additions. Multiline/long spans are split into lines, not skipped.
     from proofcv.schemas import Proposition
     base = []
+    seq = 0
     for source, span in source_spans(store, session.original_grade_id, (SourceType.RESUME,)):
-        text = span.excerpt.strip()
-        if not text or "\n" in text or len(text) > 500:
-            continue
-        base.append(Claim(section=_section_for(text), entry="", text=text[:500],
-                          claim_id=digest(span.span_id)[:32],
-                          propositions=(Proposition(text=text[:500], span_ids=(span.span_id,)),)))
+        for line in _preview_lines(span.excerpt):
+            seq += 1
+            base.append(Claim(section=_section_for(line), entry="", text=line[:500],
+                              claim_id=digest(f"{span.span_id}:{seq}")[:32],
+                              propositions=(Proposition(text=line[:500], span_ids=(span.span_id,)),)))
     additions = [c.claim for c in selected_changes(session)]
     return tuple(base + additions)
 
@@ -612,6 +699,8 @@ class Comparison:
     revised: float | None
     delta: float | None
     maximum: int
+    original_points: float = 0.0
+    revised_points: float = 0.0
 
 
 async def export_and_regrade(store, settings, session: ImprovementSession) -> tuple[ImprovementSession, bytes, Comparison]:
@@ -625,9 +714,9 @@ async def export_and_regrade(store, settings, session: ImprovementSession) -> tu
     claims = preview_claims(store, session)
     if preview_digest(store, session, claims) != session.approval:
         raise WorkflowError("The preview changed since approval. Review and approve it again.")
-    profile = store.candidate()
-    if profile is None:
-        raise WorkflowError("Confirm your profile before exporting.")
+    # Use the profile pinned to this session (ordinary upload path has no global profile), not the
+    # mutable global store.candidate().
+    profile = _session_profile(store, session)
     draft = Draft(run_id=session.original_grade_id, profile_version=profile.version, claims=claims,
                   approval=session.approval)
     docx = render(profile, draft)
@@ -650,15 +739,28 @@ async def export_and_regrade(store, settings, session: ImprovementSession) -> tu
     return session, docx, comparison
 
 
+def _session_profile(store, session: ImprovementSession):
+    # The confirmed Profile pinned at session start; never the mutable global candidate.
+    from proofcv.schemas import Profile
+    if session.profile_json:
+        return Profile.model_validate_json(session.profile_json)
+    resume_id = next(iter(authorized_ids(store, session.original_grade_id, SourceType.RESUME)))
+    return _pinned_profile(store, resume_snapshot(store, resume_id))
+
+
 def compare(original: Run, revised: Run) -> Comparison:
-    # Join by frozen rubric: identical requirements, so identical maxima and denominator.
+    # Join by the FROZEN rubric: identical requirements => identical maxima/denominator. The delta is
+    # derived from underlying earned points over the common denominator and rounded ONCE at display,
+    # never by subtracting two already-rounded headline percentages.
     before = rubric_rows(original.requirements, original.matches, set(original.pending_requirements),
                          score_policy=original.score_policy)
     after = rubric_rows(revised.requirements, revised.matches, set(revised.pending_requirements),
                         score_policy=revised.score_policy)
-    delta = (round(after.overall - before.overall, 1)
-             if before.overall is not None and after.overall is not None else None)
-    return Comparison(before.overall, after.overall, delta, before.maximum)
+    delta = None
+    if before.overall is not None and after.overall is not None and before.maximum:
+        delta = round(100 * (after.earned - before.earned) / before.maximum, 1)
+    return Comparison(before.overall, after.overall, delta, before.maximum,
+                      before.earned, after.earned)
 
 
 # ------------------------------------------------------------------- shared revision bump (optimistic)
@@ -685,30 +787,51 @@ DEMO_POSTING = "\n".join([
     "Required: Docker",
     "Eligibility: Authorized to work locally",
 ])
-# Controlled evidence: a portfolio that genuinely attributes SQL work (supported), and a team note
-# whose personal contribution is ambiguous (clarification). Docker is left with no evidence.
-DEMO_PORTFOLIO = ("Projects — I personally wrote and tested SQL joins across two synthetic inventory "
-                  "tables and verified the expected rows myself.")
+DEMO_ACCOUNT = "alexsample"
+DEMO_REPO = "alexsample/inventory-sql"
+_DEMO_SHA = "d" * 40
+
+
+def _demo_github_transport():
+    # A deterministic, offline mock of the GitHub REST contract: one SQL source file plus a signed,
+    # verified commit by the demo account that attributes the SQL work (no public network).
+    import base64
+    import httpx
+
+    def respond(request):
+        path = request.url.path
+        if path.endswith(DEMO_REPO):
+            return httpx.Response(200, json={"private": False, "default_branch": "main"})
+        if "/commits/main" in path or path.endswith("/commits/main"):
+            return httpx.Response(200, json={"sha": _DEMO_SHA, "commit": {"tree": {"sha": _DEMO_SHA}}})
+        if "/git/trees/" in path:
+            return httpx.Response(200, json={"tree": [
+                {"type": "blob", "mode": "100644", "path": "src/reports.sql", "size": 60}]})
+        if "/commits" in path and request.url.params.get("author"):
+            return httpx.Response(200, json=[{"sha": _DEMO_SHA}])
+        if f"/commits/{_DEMO_SHA}" in path:
+            return httpx.Response(200, json={
+                "author": {"login": DEMO_ACCOUNT},
+                "commit": {"verification": {"verified": True}},
+                "files": [{"filename": "src/reports.sql"}]})
+        # contents read for the file
+        return httpx.Response(200, json={"type": "file", "encoding": "base64",
+            "content": base64.b64encode(
+                b"-- Reporting queries\nSELECT a.id, b.total FROM sales a JOIN totals b ON a.id = b.id;\n").decode()})
+
+    return httpx.MockTransport(respond)
 
 
 async def seed_demo_scenario(store, settings):
     # Input: a fresh store + demo settings | Action: seed resume+posting, grade, start a session and
-    # pre-load controlled evidence so a judge can click one button | Output: (grade_run, session).
-    #
-    # Controlled evidence design (so the one-click flow shows all three outcomes in demo mode):
-    #   - SQL  → a dated candidate declaration (attributable) → the agent proposes a verified line.
-    #   - Docker → no evidence at all → stays "not shown", with a practical next step.
-    # The portfolio page is added too, as realistic supporting context whose personal contribution a
-    # conservative assessor still treats as an assertion.
+    # import a CONTROLLED (mocked, offline) public GitHub repository with attributable SQL work, so a
+    # judge can click one action | Output: (grade_run, session). No declaration/profile is seeded to
+    # skip review, and no public network is used. Docker is deliberately left with no evidence.
     from proofcv.ingest.intake import attach, from_source, load_intake
     from proofcv.ingest.profile import add_document
-    from proofcv.schemas import Profile
     from proofcv.workflow.grade import start_grade
     resume, original = add_document(store, "Alex Sample resume.txt", DEMO_RESUME.encode(), SourceType.RESUME)
     job, _ = add_document(store, "Demo posting.txt", DEMO_POSTING.encode(), SourceType.JOB)
-    profile = Profile(name="Alex Sample", contact="alex@example.test",
-                      sources=(resume.source_id,), original=original)
-    store.save_profile(profile)
     draft = attach(load_intake(store), from_source(resume, original, "file"))
     store.save_intake(draft)
     provider = provider_for(settings, resume_snapshot(store, resume.source_id))
@@ -718,16 +841,53 @@ async def seed_demo_scenario(store, settings):
     store.save_run(grade)
     store.save_intake(store.intake().model_copy(update={"run_id": grade.run_id, "job": None}))
     session = start_session(store, settings, grade.run_id)
-    # Realistic supporting portfolio context (imported through the real pipeline, real indexed spans).
-    session = add_portfolio(store, session, DEMO_PORTFOLIO, as_url=False)
-    # A dated candidate declaration that attributes the SQL work to the candidate (the "supported
-    # missing qualification"). Docker is deliberately left with no evidence (the unsupported gap).
-    sql_gap = next((g for g in session.gaps
-                    if _demo_label(grade, g.requirement_id).casefold() == "sql"), None)
-    if sql_gap is not None:
-        session = add_confirmation(store, session, sql_gap.requirement_id,
-                                   "I wrote and tested SQL joins across two synthetic inventory tables myself.")
+    # Import the controlled repo through the real add_github_repo path with a mocked transport. The
+    # signed commit attributes the SQL work to the confirmed account, so investigation finds genuine
+    # attributable evidence — not a pre-seeded declaration.
+    session = add_github_repo(store, session, DEMO_REPO, account=DEMO_ACCOUNT,
+                              transport=_demo_github_transport())
     return grade, session
+
+
+def add_repositories(store, session, repos_text: str, *, account: str = "", transport=None):
+    # Input: the raw multiline GitHub field | Action: normalise (≤3 distinct, strict syntax), import
+    # each through add_github_repo, keep the resume-only assessment useful if any line is invalid |
+    # Output: list of (display_name, ok, message) for the UI to show per-repo success/failure.
+    from proofcv.ingest.github import IngestError
+    from proofcv.ingest.intake import repo_name
+    lines = [line.strip() for line in (repos_text or "").splitlines() if line.strip()]
+    results = []
+    seen = set()
+    ordered = []
+    for line in lines:
+        try:
+            canonical = repo_name(line)
+        except IngestError:
+            results.append((line, False, "Not a valid public GitHub owner/repo or URL."))
+            continue
+        key = canonical.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append((line, canonical))
+    if len(ordered) > 3:
+        for line, _ in ordered[3:]:
+            results.append((line, False, "Skipped — at most three repositories."))
+        ordered = ordered[:3]
+    for line, canonical in ordered:
+        try:
+            add_github_repo(store, session, canonical, account=account, transport=transport)
+            # Reload the session so the next import sees the latest revision.
+            session = store.improvement_for(session.original_grade_id)
+            results.append((canonical, True, "Imported and indexed."))
+        except WorkflowError as exc:
+            results.append((canonical, False, str(exc)))
+    return results
+
+
+def seed_demo_scenario_sync(store, settings):
+    import asyncio
+    return asyncio.run(seed_demo_scenario(store, settings))
 
 
 def _demo_label(grade, requirement_id):

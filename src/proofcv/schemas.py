@@ -315,3 +315,4 @@ class ImprovementSession(Record):
     approval: str = ""                                        # digest of approved preview
     docx_sha256: str = ""
     comparison_state: Literal["", "pending", "ready", "failed"] = ""
+    profile_json: str = ""                                    # pinned confirmed Profile for export/render

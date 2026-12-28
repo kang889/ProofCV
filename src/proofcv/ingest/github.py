@@ -17,7 +17,9 @@ SHA = re.compile(r"[0-9a-f]{40}")
 ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 EXCLUDED = {"vendor", "node_modules", "build", "dist", "target", "secrets", "credentials",
             "config", "configs", "generated", "fixtures", "third_party", "__pycache__"}
-SUFFIXES = {".md", ".txt", ".py", ".cpp", ".cc", ".cxx", ".h", ".hpp"}
+SUFFIXES = {".md", ".txt", ".py", ".cpp", ".cc", ".cxx", ".h", ".hpp",
+            # R11 P2 reviewed text-only fixture extensions for code evidence.
+            ".sql", ".js", ".jsx", ".ts", ".tsx"}
 MANIFESTS = {"pyproject.toml", "requirements.txt", "cmakelists.txt", "package.json"}
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20,}|"
                     r"github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|"

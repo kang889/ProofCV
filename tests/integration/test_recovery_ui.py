@@ -44,14 +44,12 @@ def test_completed_grade_and_session_survive_reload(store, monkeypatch):
     _seed_resume(store)
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
     assert app.session_state["stage"] == "Results"
     grade_runs_before = [r for r in _grade_runs(store) if r.mode == "grade"]
     assert len(grade_runs_before) == 1
     grade = grade_runs_before[0]
-
-    # Start an improvement session, then fully reload the app (simulating a browser refresh).
-    next(b for b in app.button if b.label == "Start improving").click().run(timeout=30)
+    # The single analyse-and-improve action auto-starts the improvement session.
     assert store.improvement_for(grade.run_id) is not None
 
     reopened = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
@@ -71,8 +69,8 @@ def test_resume_only_path_is_useful_without_evidence(store, monkeypatch):
     _seed_resume(store)
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
     assert not app.exception
     assert any(m.label == "Resume match" for m in app.metric)
-    # A Start-improving affordance exists but is never required to see the result.
-    assert any(b.label == "Start improving" for b in app.button)
+    # The improvement workflow is available (session auto-started) but never required to see the score.
+    assert any("Improve this resume" in s.value for s in app.subheader)

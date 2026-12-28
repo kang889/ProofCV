@@ -45,11 +45,11 @@ def test_inputs_page_is_minimal_and_readable(store, monkeypatch):
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     assert not app.exception
     assert app.session_state["stage"] == "Inputs"
-    assert any("Resume assessment" in h.value for h in app.header)
-    # The two required inputs and one primary action are present; no legacy workflow controls.
+    assert any("ProofCV" in h.value for h in app.header)
+    # The required inputs and the one primary action are present; no legacy workflow controls.
     assert any("Job posting" in a.label for a in app.text_area)
-    assert any(b.label == "Analyse resume" for b in app.button)
-    assert not any(b.label in {"Load synthetic example", "Generate resume"} for b in app.button)
+    assert any(b.label == "Analyse and improve my resume" for b in app.button)
+    assert not any(b.label in {"Load synthetic example", "Generate resume", "Analyse resume"} for b in app.button)
     assert app.radio[0].options == ["Inputs", "Results"]
 
 
@@ -59,7 +59,7 @@ def test_demo_grade_journey_reaches_results(store, monkeypatch):
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     assert any("Selected resume" in c.value for c in app.caption)
     app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
     assert not app.exception
     # Jumped to Results with a Resume match metric and a selectable rubric table.
     assert app.session_state["stage"] == "Results"
@@ -75,7 +75,7 @@ def test_results_filter_does_not_error(store, monkeypatch):
     _seed_resume(store)
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
     # Switching the filter re-runs the page and must not call the model or raise.
     required_filter = next(r for r in app.radio if set(r.options) == {"All", "Required", "Preferred"})
     required_filter.set_value("Required").run(timeout=30)
@@ -97,7 +97,7 @@ def test_r10_results_show_separate_behavioral_and_preference_groups(store, monke
     _seed_resume(store)
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     app.text_area(key="grade-job-input").set_value(R10_POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
     assert not app.exception and app.session_state["stage"] == "Results"
     subheaders = {s.value for s in app.subheader}
     assert "Skills and experience" in subheaders
@@ -109,32 +109,27 @@ def test_r10_results_show_separate_behavioral_and_preference_groups(store, monke
 
 
 def test_r11_results_offer_improvement_and_start_session(store, monkeypatch):
-    # R11 P6: on a complete grade, Results surfaces the improvement workflow and can start a session
-    # without affecting the original score.
+    # R11 P6: analysing auto-starts the improvement session; Results shows the improvement workflow
+    # with the single coordinated action and evidence controls, without affecting the original score.
     _settings(store, monkeypatch)
     _seed_resume(store)
     app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     app.text_area(key="grade-job-input").set_value(POSTING).run(timeout=30)
-    next(b for b in app.button if b.label == "Analyse resume").click().run(timeout=60)
+    next(b for b in app.button if b.label == "Analyse and improve my resume").click().run(timeout=60)
+    assert not app.exception
     assert app.session_state["stage"] == "Results"
     assert any("Improve this resume" in s.value for s in app.subheader)
-    start = next(b for b in app.button if b.label == "Start improving")
-    start.click().run(timeout=30)
-    assert not app.exception
-    # A session now exists and the gap/evidence controls render.
-    run = store.load_run()[0]
-    # The most recent run is a grade; find the original grade and its session.
-    from proofcv.schemas import SourceType as _ST
+    # A session was created automatically by the single analyse-and-improve action.
     grades = []
     with store.connect(readonly=True) as db:
+        from proofcv.schemas import Run as _Run
         for row in db.execute("SELECT id, record FROM runs").fetchall():
-            from proofcv.schemas import Run as _Run
             r = _Run.model_validate_json(row[1])
             if r.mode == "grade" and store.improvement_for(r.run_id):
                 grades.append(r.run_id)
-    assert grades, "an improvement session should be created"
+    assert grades, "an improvement session should be created automatically"
     assert any("supporting evidence" in str(getattr(e, "label", "")).lower() for e in app.expander)
-    # P2: both portfolio (URL or text) and GitHub repository selection controls are present.
+    # P2: optional portfolio + GitHub repository controls present on Results.
     labels = {getattr(i, "label", "") for i in app.text_input}
     assert any("Portfolio URL" in label for label in labels)
     assert any("GitHub repository" in label for label in labels)

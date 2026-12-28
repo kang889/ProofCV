@@ -1,25 +1,22 @@
 # ProofCV
 
-Upload your resume, paste a job posting and see what your resume demonstrates for each requirement. Select a row to read the evidence behind the assessment.
+Upload your resume, paste a job posting, optionally list a few public GitHub repositories, and click one button. ProofCV scores your resume against the posting, investigates your authorised work for missing evidence, suggests cited improvements you verify and approve, exports a checked document and regrades it against the same rubric.
 
-**Available in the local app (R10).** Inputs and Results, a job-specific rubric and a resume-only score. Required qualifications are worth 2 points, preferred ones 1. Direct evidence earns full points, partial evidence earns half. Behaviors, interests, work preferences and eligibility are shown separately. A resume cannot establish that you like startup work just because you worked at a startup.
+**Available in the local app (R11).** Two screens, Inputs and Results. One action, **Analyse and improve my resume**, grades the resume, then runs an agentic workflow (real LangGraph + MCP) that investigates unmet requirements over your selected evidence, asks a focused question only when a personal contribution is ambiguous, and drafts independently verified suggestions. You accept, edit or reject each suggestion, approve the complete resume, and see an honest before/after computed from points (not rounded percentages). Required qualifications are worth 2 points, preferred ones 1; direct evidence earns full, partial half. Behaviours, interests, preferences and eligibility are shown separately and never scored. Adding evidence never adds points on its own — only the approved text in the regraded exported document can change the score.
 
-**Limitations.** The score measures evidence in a document. It cannot predict interview odds. The latest grading changes have offline test coverage. Live accuracy and browser accessibility still need verification. An incomplete classification can leave rows unresolved and the current retry may miss those segments. Treat such results as incomplete. See [progress](PROGRESS.md).
+**Limitations.** The score measures evidence in a document; it cannot predict interview odds. The offline journey (demo provider, real local MCP, mocked HTTP/GitHub) has end-to-end test coverage. **Live-model accuracy and rendered-browser accessibility are not yet verified** (no paid calls were made; Playwright was unavailable in the build environment). See [progress](PROGRESS.md) and the [demo guide](docs/DEMO.md).
 
-**Planned next (R11).** Optionally search selected work for missing evidence, review cited changes, approve a complete document and compare its checked DOCX with the original using the same rubric. These features are a [build plan](docs/R11_MVP.md). Legacy export modules are separate from the current grading interface.
-
-## Run locally (actual agent)
+## Run locally
 
 Use Python 3.13 and uv. From the repository root in PowerShell:
 
 ```powershell
 uv sync --locked --python 3.13
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-uv run --locked python -m proofcv
 uv run --locked streamlit run src/proofcv/ui/app.py --server.address 127.0.0.1
 ```
 
-Open [ProofCV on localhost](http://127.0.0.1:8501). The demo provider uses local stubs. Try a synthetic resume file with “Built C++ tools and Python scripts” and a posting with separate requirements for C++, Python and SQL. Choose **Analyse resume**, then inspect the rubric and a row's evidence. Demo output illustrates the interface. It does not measure live model quality.
+Open [ProofCV on localhost](http://127.0.0.1:8501). In demo mode (no API key), click **Try sample (demo)** for a one-click synthetic scenario (a mocked, offline GitHub repo with attributable SQL work, and a missing Docker requirement), then **Find evidence and suggest improvements**, answer the SQL clarification, add the suggestion, approve and export to see the before/after. Demo model responses are simulated and labelled as such; the MCP transport, scoring and export are real. Demo output illustrates the workflow — it does not measure live-model quality.
 
 Keep local data (default `.private/`), credentials and candidate files out of Git. Live processing sends job and resume content to the configured provider. Do not assume redaction is complete, especially for follow-up reads. Use synthetic or sanitised inputs.
 
