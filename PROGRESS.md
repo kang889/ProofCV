@@ -1,5 +1,19 @@
 # ProofCV progress
 
+## 2026-12-28 — R11 completion amendment approved (documentation only)
+
+Owner approved original ProofCV design informed by Jobscan/Teal/roadmap.sh/Forage; no duplicate repo/evidence input after submit; automatic investigation; an optional real source-backed skill-gap project/activity research agent. Baseline [d393d78](https://github.com/kang889/ProofCV/commit/d393d785fa3420ca0b5fe6c4cbc953e0c88d9c04). [BUILD D1–D5](BUILD.md#r11-completion-amendment--product-dashboard-and-evidence-grounded-skill-development) is the new active build order; read current [UX](docs/UX.md#r11-screens), [MVP](docs/R11_MVP.md), [source ledger](docs/R11_SOURCES.md#d1d5-dashboard-and-research-sources), [acceptance](docs/EVALUATION.md#d1d5-release-gates) and [Kiro handoff](docs/R11_KIRO_PROMPT.md). Sources inspected include official product walkthrough/help, public resource examples, Streamlit 1.55 tabs, GitHub REST search/rate limits, LangGraph/MCP, HTTPX, human-AI/wcag. Roadmap.sh content redistribution prohibited: link only; no copied UI/assets/curriculum. Optional OpenAI hosted web search not yet capability/cost-verified for exact pinned provider; core GitHub/catalog path is required, no new key or paid tests.
+
+**Observed from actual source, not runtime test:** results.py 128–141 saves grade/imports only, 347–426 still renders redundant import and manual Find evidence; _r10_sections dense grids/first selection; IntakeDraft lacks persisted repo/account fields; practice_task static mapping. Grade completion and budget root need remaining invariant checks. Current checkout retains prior profile, preview and point delta fixes; previous pass recorded live/visual/drafting limitations. Historical “S1–S5 implemented” descriptions below are preserved as history, not certification; concrete mismatches superseded by D1/D2.
+
+- [ ] D1 one-submit automatic investigation, scope persistence and correctness/root budget/verification.
+- [ ] D2 distinct original dashboard, three Results tabs, no duplicate import and rendered accessibility.
+- [ ] D3 isolated real public-resource research MCP and observed source links; safe generic search/caps.
+- [ ] D4 feasible ranked targeted activities, no grade/evidence/export contamination.
+- [ ] D5 ordinary upload/approval/actual export/regrade + research fixture, both technical/nontechnical, relevant regression tests and actual visual checks.
+
+**Documentation pass only:** updated existing build, agent instructions + mirrored verification skills, product/UX/source/acceptance and Kiro docs, README/demo factual baseline, progress. Checked repository links and consistency before the commit; no runtime edits, tests, paid model calls, live search by ProofCV, installs, deployments, user study or release are claimed. Existing historical test/spend records unchanged. Implementation agents must record actual runtime, browser and source observations before claiming completion.
+
 ## R11 planning handoff
 
 **Documentation only.** Reviewed [main at b8260a9](https://github.com/kang889/ProofCV/commit/b8260a9ecc26da22de7d7daa42d2860f81c0c3da). R10 offline implementation and test results are recorded below. Classification retry, real-browser readability and live semantic accuracy remain open. The [R11 plan](docs/R11_MVP.md) and [sources](docs/R11_SOURCES.md) define the next work. Start via [Kiro/Codex](docs/R11_KIRO_PROMPT.md). No implementation, spend or release is claimed here.

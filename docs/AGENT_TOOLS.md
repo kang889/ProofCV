@@ -4,6 +4,10 @@
 
 Research and setup guidance only; no tools installed or authenticated during planning. ProofCV uses LangChain/LangGraph and MCP at runtime; the following tools help coding agents build and verify it. Do not confuse the two.
 
+## Current implementation handoff (D1–D5, 2026-12-28)
+
+Use [AGENTS](../AGENTS.md), [BUILD D1–D5](../BUILD.md#r11-completion-amendment--product-dashboard-and-evidence-grounded-skill-development), [R11 Kiro prompt](R11_KIRO_PROMPT.md), [UX](UX.md#r11-screens) and [D1–D5 acceptance](EVALUATION.md#d1d5-release-gates) as the current contract. Previous starter prompts/phase gates below are historical as far as incompatible scope and manual evidence actions. Use existing six development tools when actually available/relevant. For D2 consult UI/UX Pro Max and Frontend Design before implementing original dashboard using Jobscan/Teal/roadmap.sh/Forage patterns; use Playwright CLI at normal zoom on actual pages; use Graphify only source code, not candidate records. For D3 use locked official LangChain/MCP/HTTPX source docs and the new ledger; no unnecessary package/provider/install or paid search. Research source choice is runtime capability, not a developer skill substitute. Record actual usage, limitations and test outcomes, no check-box claims.
+
 ## Required development toolset (all six, where relevant)
 
 | Tool / skill | Purpose | Direct reference |

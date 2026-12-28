@@ -1,10 +1,16 @@
 # ProofCV R11 — hackathon demonstration guide
 
-ProofCV grades a resume against one job posting, then runs a genuine agentic workflow that
-investigates your authorised evidence, drafts cited resume improvements, independently verifies
-them, exports a checked document and regrades it against the original frozen rubric.
+**Status at d393d78:** prior sample path below is what the checkout currently exposes. D1–D5 target not implemented or verified by the documentation update. Use [BUILD.md](../BUILD.md#r11-completion-amendment--product-dashboard-and-evidence-grounded-skill-development) and [D1–D5 gates](EVALUATION.md#d1d5-release-gates) for the next release. Do not demo a proposed feature as shipped.
 
-Two screens only: **Inputs** and **Results**.
+## Target demo after D1–D5 (planned)
+
+1. Launch no-key demo via the existing command below. Inputs has a readable resume and job posting plus optional selected public repos. Choose **Try sample (demo)** (explicit synthetic fixture) or upload the provided synthetic file and choose two mocked public repo URLs via the ordinary intake. One submit automatically grades and investigates, same service. Explain demo model responses and remote transports are mocked; actual local MCP, validator, storage, scoring, export and regrade run.
+2. Assessment tab: Python/SQL/Docker illustrative frozen rubric, original 2/6 (33.3%). No repeated repository or portfolio forms or required Find evidence buttons. Other criteria outside score and source details collapsed, status/failures honest.
+3. Improve resume tab: verified SQL evidence in selected fixture, optionally ask candidate's personal contribution, user answers/skip. Show actual cited change, accept, preview complete document, explicitly approve and export; download checked DOCX. Original 2/6 and revised 4/6 (66.7%) +33.3 pp expected from actual bytes in scripted fixture, not hardcoded or guaranteed for real users.
+4. Build skills tab: Docker not evidenced after completed search; explicit Find projects and resources. Explain neutral public skill-term query (no candidate identity) and mock public resource retrieval over actual research MCP. Show one real-linked reference with observed mocked result metadata, e.g. Dockerfile practical project, original suggested artifact/test criteria, time/difficulty and why it addresses Docker. No reward until candidate completes, provides their own evidence and a new actual grade supports it. Show original/revised points unchanged by plan and separate source provenance. If no source, honest no matches/partial. No automatic application or claims of future score.
+5. End: show actual safe agent/MCP activity summary only as relevant. The story is “assess what I have, prove what I have done, find what I can build”; not keyword stuffing or a claim of ATS prediction. Verify everyday upload route, no direct seeded approval, and research privacy/failure fixture. No need to expose internal trace or require user to know MCP.
+
+## Current baseline and offline reference (historical until D1–D5 ships)
 
 ## 1. Launch (no API key needed)
 
@@ -44,7 +50,7 @@ Answer the SQL question → a cited, independently verified suggestion appears �
 **Approve complete resume** → **Approve and export**.
 
 You see **Before 33.3% (2/6) → After 66.7% (4/6)**, regraded from the exported DOCX bytes against the
-identical rubric. The change (**+33.3 points**) is computed from underlying points, not by subtracting
+identical rubric. The change (**+33.3 percentage points**) is computed from underlying points, not by subtracting
 rounded percentages. A **Download revised resume (DOCX)** button is offered.
 
 ## 3. Manual journey (your own data)
@@ -59,7 +65,7 @@ shows the score and the improvement workflow directly — the same single action
 |---|---|---|
 | Model (classify, investigate tool-choice, draft, verify) | **Simulated** deterministic stub | Real model |
 | MCP stdio transport + scoped tools | Real | Real |
-| Evidence import (web fetch, GitHub REST, parsing, FTS index) | Real | Real |
+| Evidence import and index | Mocked HTTP/GitHub fixture; actual parser/index | Actual user-authorised sources |
 | Deterministic scoring + rubric | Real | Real |
 | DOCX render + byte verification + frozen-rubric regrade | Real | Real |
 
@@ -69,9 +75,8 @@ accuracy — that requires a live run with a configured provider (not performed 
 ## 5. Honest limitations
 
 - Live-model drafting/investigation/verification are unvalidated (no paid calls made).
-- Real portfolio sites often block automated fetches (robots/JS/login); the app surfaces a clear
-  error and asks you to paste the text — this is by design, not a failure.
-- PDF export requires a working LibreOffice; DOCX is always produced and checked.
+- The legacy portfolio field may still be visible in the current checkout; websites may block automated fetches. It is removed from the approved primary journey.
+- PDF export requires a working LibreOffice; only checked artifacts can be offered. DOCX may fail with an explicit error.
 
 ## 6. Reproducible evaluation
 

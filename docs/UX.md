@@ -2,33 +2,63 @@
 
 ## R11 screens
 
-**Target, not shipped.** Use [MVP P0–P6](R11_MVP.md), [Streamlit and accessibility sources](R11_SOURCES.md) and [test cases](EVALUATION.md#r11-acceptance). Keep two screens, plain English and one obvious next action per state. The job rubric is always the first result. A candidate can stop there.
+**Active owner-approved target (2026-12-28), D1–D5 pending implementation.** Read [BUILD](../BUILD.md#r11-completion-amendment--product-dashboard-and-evidence-grounded-skill-development), [MVP](R11_MVP.md), [source ledger](R11_SOURCES.md#d1d5-dashboard-and-research-sources) and [acceptance](EVALUATION.md#d1d5-release-gates). Exactly two primary screens (Inputs and Results) and three views inside Results. This replaces the previous flat layout; no legacy source entry on Results. Actual app at d393d78 still has old widgets. Use native Streamlit 1.55.0; do not clone any proprietary interface.
 
-### Inputs
+### Design reference and visual system
 
-1. Upload one PDF, DOCX or TXT. Show file name, replace/remove and a collapsed local text preview. Empty, corrupt or scanned? Explain the problem beside the field and offer a text file or searchable document. Do not grade empty text.
-2. Paste one job posting. Indicate the 20,000-character limit. Keep valid values on failure. Explain that edits start a new analysis. One primary **Analyse resume** button.
-3. Collapsed **Add supporting work (optional)**. Offer the same control after grading. Show the exact proposed scope, public repositories/pages, selection and removal. Explain what is fetched, stored locally and sent to the configured provider. Confirm before access. Loading repository names does not select their content. No surprise external requests. If skipped, skip source lookup.
-4. Keep model settings secondary. Show demo vs live and any blocking reason with a recovery action. Correct the sidebar and upload help as well as Results. Do not promise that only resume text leaves the device. Show real stages as work completes. Say how much remains when known. Never show “complete” on partial extraction.
+- [Jobscan report](https://www.jobscan.co/video-resume-match-report) and [official screenshot](https://info.jobscan.co/hubfs/B2B/Downloadable%20Resources/Job%20Application%20Masterclass%20Course.pdf#page=7): headline score, concise grouped findings, obvious rescan.
+- [Teal job match](https://www.tealhq.com/tool/resume-job-description-match) and [issue cards](https://help.tealhq.com/en/articles/9524748-using-the-resume-analyzer): clear status, one improvement per card, relevant text and action.
+- [roadmap.sh projects](https://roadmap.sh/projects) and [Forage simulations](https://www.theforage.com/simulations): task, appropriate difficulty/time, one expected artifact and direct resource link.
+- Use patterns, not exact designs, screenshots, logos or proprietary code. Keep ProofCV's teal (#0B6258), warm-grey (#F5F6F4) page, white surfaces, dark text (#18201F), soft border (#DADFDB), restrained semantic green/amber/red plus readable status text. Existing 16px base, heading hierarchy 32/24/20px approximately; 8/16/24/32px spacing; short copy, visible focus, content wrapping. Native [theme](https://docs.streamlit.io/develop/concepts/configuration/theming) and [containers](https://docs.streamlit.io/1.55.0/develop/api-reference/layout/st.container). Maximum content width ~1120px, narrower ~760px intake, fluid responsive margins. No fixed minimum width, giant unused area, repeated branding, decorative numbered steps or raw dev metric. Base text must be readable at 100% browser zoom.
+- Actual UI gates: WCAG [reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html), [contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html), [status messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html). Desktop 1440×900, mobile 390×844, 320 CSS-px narrow, 200% zoom, keyboard/focus and text status; test rendered browser, not only AppTest. No horizontally scrolling page or truncated job clauses. On narrow displays stack score metrics and requirement rows; tabs remain accessible, not tiny.
 
-### Results, in reading order
+### Inputs (D1)
 
-| What the candidate sees | Behavior |
-|---|---|
-| Role and original resume match | Show earned / possible, percentage and count of scored qualifications. One sentence explains that this measures what the document shows. Show pending count + retry instead of a partial percentage. For N/A explain why. |
-| Qualifications | One table with full requirement, priority, assessment, earned / possible. Required and preferred filters change visibility only. No selection checkboxes suggesting acceptance. Make long text readable without hover. |
-| One selected detail | Show the job quote, what was found, a short reason, exact resume excerpt with location or missing part, and one relevant action. Do not repeat identical text, internal IDs, filenames on every line, raw traces or model verdict dumps. |
-| Other things the employer asks for | Group behaviors, preferences and eligibility with counts. Label these “Outside the score”. Show duties separately. Reuse the same detail view. “No example shown” or “Not stated” never means the applicant lacks a trait. |
-| Improve this resume | Optional **Find evidence** action for gaps. If already authorised at intake, show the baseline first and consume that event once. State what was checked, what was skipped and what failed. Distinguish unavailable evidence from a completed search with no support. |
-| Review changes | Show one compact original → suggested bullet at a time, the matching requirement, why it helps, expandable evidence and provenance. Ask one specific question when needed, with **Answer** and **Skip**. No preselection. Offer **Accept**, **Edit and recheck**, **Decline**. Explain any block beside the text. Do not show predicted points. |
-| Preview and approve | Show all sections and contact details in document order. Highlight changed and omitted text. Require resolution of unmapped blocks. **Approve this version** is separate from choosing suggestions. Show why approval is unavailable and how to resolve it. |
-| Download and compare | Offer checked DOCX, optional checked PDF and any layout warning. Show actual original → revised points by requirement and total percentage-point change. Keep the original visible if comparison fails. Offer retry without regenerating the file. End with one optional practice task per unresolved skill, clearly outside the document. |
+```text
+ProofCV                              Model: ready / demo (settings)
+Inputs   Results
 
-**Selection and recovery.** In `ui/results.py::_r10_sections` replace the first-nonempty `picked[0]` behavior. Maintain one active canonical requirement ID scoped to run and revision. Resolve row indices against the exact displayed sequence. On selection update the active ID and clear stale selections via new widget keys where needed. Changing filters must never show another row's evidence. Provide a labelled native selector and wrapped text alternative for keyboard and narrow viewports. Use form submission events for edits. Persist decisions in SQLite, never in selection state alone. Refresh, sorting, expanding a source or downloading must not incur another model call.
+Assess your resume against a job
+[ Upload resume: PDF, DOCX, TXT ]
+[ Paste full job posting           ]
+[ Public GitHub repos (optional)   ]  one per line, max 3
+[ Optional GitHub username        ]  under details
+[ Analyse and improve my resume    ]
 
-**Example copy.** For “Comfortable working in a startup” show “Not stated · Outside the score”. Prior project work alone cannot establish comfort. For SQL where only a Supabase dependency was found, show “The project uses Supabase. Did you personally write any SQL queries? You can skip this.” An answer stays labelled as the candidate's account.
+Try sample (demo only)
+```
 
-**Rendered gate.** At 1440×900, 390×844 and 320 CSS px, inspect both screens, optional inputs, pending, error, review, edit, approval and comparison. Stack content, avoid page-level sideways scrolling and clipped text, use visible labels and focus, and provide textual statuses independent of color. Check tab order, keyboard selection, form errors, long job clauses, long links, zoom and single-column reading order. Keep technical run details collapsed and redacted.
+One brand heading, one form, one submit; save all entered selection and errors. Do not force username, repo, links, model setup wizard or other evidence. Provide file selection/replace and posting length limit; empty/unsupported input error at field. Explain selected public repo access, provider billing, local storage and redaction limits. No arbitrary portfolio URLs, pasted evidence, profile discovery, private access, or external resource search on typing/submit beyond explicitly selected candidate repos. On submit persist grade -> import selected repos -> automatically investigate and prepare verified suggestions; show truthful progress and incomplete/retry states. User never clicks a second Find evidence / Start improving on successful normal path. Old sessions load but do not auto-spend on refresh.
+
+### Results (D2/D4)
+
+```text
+ProofCV                                          Edit inputs
+[ Role if present, otherwise Job assessment ]
+[ Resume match: 57.1% | 4/7 pts ] [ Met: 2/4 ] [ Unresolved: 2 ]
+[ Important eligibility / access warning only if present ]
+
+[ Assessment ]   [ Improve resume ]   [ Build skills ]
+
+< exactly one selected view, details below >
+
+[ Sources and assessment details ▸ ] (collapsed)
+```
+
+Numbers above are illustrative, never hardcode. Render Pending/N/A and separate pending counts correctly, status labels not personality. Use native [st.tabs 1.55](https://docs.streamlit.io/1.55.0/develop/api-reference/layout/st.tabs) with run key and stateful lazy rendering; on_change="rerun" and .open, no paid/render side effects. If a narrow native selector is needed use one canonical state. Switch tabs freely, persist review, no repeated run or HTTP on tab/filter/refresh. Default Assessment for new analysis. Route Edit inputs back to the populated single intake, not another form on Results.
+
+| View | Default visible elements | Interactions and expandable details |
+|---|---|---|
+| Assessment | Original score and rubric, one row per assessed qualification; Requirement, Required/Preferred, Status, Points; complete text. | Labelled canonical detail selector: exact job quote, actual resume excerpt or missing component, short explanation. Filter changes visibility only. Other job criteria collapsed (behavior, motivation, preferences, eligibility, duties), important eligibility alert remains visible and none scored. |
+| Improve resume | Verified suggestions count, clarification if needed, original vs proposed wording and relevant requirement(s), short why, Accept / Edit and recheck / Decline. | Evidence expander with observed exact quote, file/commit, personal vs team/self-report and actual verifier result. Preview full ordered resume, confirm local identity only when needed, explicit Approve and export; checked DOCX, actual frozen-rubric comparative earned/max and percentage-point delta. No changes supported: clear explanation, no approval required, next step Build skills. Recovery/Continue only for real paused work. |
+| Build skills | Remaining demonstrable gaps and optional research CTA, then up to 3 structured recommendations (project extension, original project, actual external activity or resource). | One button Find projects and resources explicitly consents to generic public search and model cost; no additional upload. Each card shows title, gap, why, difficulty, estimated/published time labelled, tasks, artifact and acceptance checks, real clickable source/name, important limitations. Research does not change score. No raw developer counters in main view, no generic fake result. No auto start on tab select. No match/cap/failure: honest, optional clearly labelled offline idea or catalog link. |
+| Details across views | Compact summary of candidate repos requested/checked/partial/unavailable plus important warnings; no forms. | Collapsed source snapshots and safe usage, separate public learning sources and actual consult status; explain “searchable excerpts” rather than spans. Pinned file links. Editing or revoking scope -> Inputs, current run/revision checked. |
+
+The full [D3 research and D4 ranking/record rules](../BUILD.md#d3--real-bounded-public-resource-research-new-narrow-capability-p1p3p6) are mandatory. Never make public resource results selectable as candidate evidence or offer a button that awards points for learning. Return through ordinary Inputs with a new completed resume/owned work. All scores come from the same document rubric after actual export regrade.
+
+**Examples of precise copy:** “Not evidenced in your resume” (not “You lack this skill”), “Repository unavailable — assessment remains valid”, “Interest in custody — needs your confirmation; outside score”, “Only related evidence found”, “Learning plan • no change to your resume score”, “4–8h estimate” vs “1–2h published duration”, “Practice project — does not establish professional experience”. No definitive negative personality judgments. For an unavailable resource use “Could not check this source”; do not display it as consulted.
+
+**Design and QA workflow:** read references, use available design skills from AGENTS, produce no new Markdown/mockup artifact necessary, implement and then run AppTest for state/control assertions plus actual Playwright screenshots/keyboard/reflow at above viewports; inspect normal Inputs, pending, Results tabs, source error, no suggestions, question, edit, preview/export, no-key demo, research status and no-results. Do not rely on screenshot at 33% zoom or mark visual gate done without real browser. Update PROGRESS with observed failures/fixes. All previous compatible accessibility, scoring and export safeguards remain.
 
 ## Earlier guidance
 
