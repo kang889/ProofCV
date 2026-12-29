@@ -141,3 +141,36 @@ def test_adding_evidence_alone_does_not_change_original_score(store, monkeypatch
         app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
     still = next(m.value for m in app.metric if m.label == "Resume match")
     assert still == original
+
+
+def test_build_skills_tab_generates_model_plan_through_ui(store, monkeypatch):
+    # D3/D4: the Build skills tab shows the primary "Get my improvement plan" action; clicking it
+    # produces a rendered, actionable AI plan (Docker gap in the demo) and never changes the score.
+    _settings(store, monkeypatch)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
+    app = _click(app, "Try sample (demo)")
+    score_before = next(m.value for m in app.metric if m.label == "Resume match")
+    # The primary action is present and labelled per the simplified layout.
+    assert any(b.label == "Get my improvement plan" for b in app.button)
+    app = _click(app, "Get my improvement plan")
+    assert not app.exception
+    # A recommended-first activity with concrete tasks renders.
+    assert any("Recommended first" in m.value for m in app.markdown)
+    assert any(m.value.startswith("### ") for m in app.markdown)   # an activity title heading
+    assert any("Tasks" in m.value for m in app.markdown)
+    # The learning plan never moves the resume score.
+    score_after = next(m.value for m in app.metric if m.label == "Resume match")
+    assert score_after == score_before
+    # A persisted plan exists and is model-ready with at least one recommendation.
+    plan = store.research_for(next(r.run_id for r in _all_runs(store) if r.mode == "grade"))
+    assert plan is not None and plan.plan_status == "ready_model" and plan.recommendations
+
+
+def test_build_skills_tab_has_no_plan_action_cost_on_render(store, monkeypatch):
+    # Selecting/rendering the Build skills tab must NOT auto-run the planner (no model/HTTP on render).
+    _settings(store, monkeypatch)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=30)
+    app = _click(app, "Try sample (demo)")
+    original_run_id = next(r.run_id for r in _all_runs(store) if r.mode == "grade")
+    # No plan is created just by landing on Results with the Build skills tab rendered.
+    assert store.research_for(original_run_id) is None

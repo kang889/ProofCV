@@ -366,12 +366,56 @@ class ResearchPlan(Record):
     manifest_hash: str = ""
     gap_fingerprint: str = ""
     model: str
-    prompt_version: str = "r11-research"
+    prompt_version: str = "r11-skill-planner-v2"
     revision: int = 0
     consent_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     status: Literal["active", "no_targets", "no_results", "budget_exhausted",
                     "unavailable", "ready", "stale"] = "active"
+    # D4: distinct plan-generation status (model) vs independent lookup status (external resources).
+    plan_status: Literal["active", "ready_model", "model_error", "budget_exhausted",
+                         "no_targets", "stale"] = "active"
+    lookup_status: Literal["not_run", "found", "partial", "no_match", "unavailable",
+                           "cap_reached"] = "not_run"
     observations: tuple[ResourceObservation, ...] = ()
     recommendations: tuple[Recommendation, ...] = ()
     terms: tuple[str, ...] = ()                               # sanitized generic search terms used
     notes: str = Field(default="", max_length=600)
+
+
+# --- D3 strict model wire schemas (separate from persisted records; validated independently) ------
+# The model NEVER supplies URLs, source metadata or factual citations in the draft; the server maps
+# validated observation IDs to canonical links during enrichment.
+
+class ResearchIntentWire(Record):
+    target_id: str = Field(max_length=64, description="A target component ID from the planning context.")
+    kind: Literal["example", "project", "simulation", "documentation", "any"] = "any"
+    terms: tuple[str, ...] = Field(default=(), max_length=5,
+                                   description="1-5 generic domain/technology nouns or short phrases. "
+                                               "No identities, URLs, job phrases or private values.")
+
+
+class PlanActivityWire(Record):
+    target_ids: tuple[str, ...] = Field(min_length=1, max_length=3,
+                                        description="Target component IDs this activity addresses.")
+    type: Literal["extend_existing_project", "new_practice_project",
+                  "existing_external_activity", "study_resource"]
+    title: str = Field(min_length=6, max_length=160, description="A specific, original activity title.")
+    why_relevant: str = Field(min_length=12, max_length=500,
+                              description="Why this is the best next step for THIS candidate's gap and work.")
+    difficulty: Literal["beginner", "intermediate", "advanced"]
+    estimated_hours: str = Field(default="", max_length=40, description="An effort estimate range, or empty.")
+    prerequisites: tuple[str, ...] = Field(default=(), max_length=5)
+    tasks: tuple[str, ...] = Field(min_length=3, max_length=5,
+                                   description="3-5 concrete, specific ordered steps with real inputs/outputs.")
+    artifact: str = Field(min_length=6, max_length=300, description="The tangible deliverable produced.")
+    acceptance_checks: tuple[str, ...] = Field(min_length=2, max_length=6,
+                                               description="At least two measurable completion criteria.")
+    limitation: str = Field(min_length=6, max_length=400,
+                            description="What this does NOT establish (experience/credentials/compliance).")
+    candidate_project_ref: str = Field(default="", max_length=64,
+                                       description="An opaque project ref from context, only if truly applicable.")
+
+
+class PlanDraftWire(Record):
+    activities: tuple[PlanActivityWire, ...] = Field(min_length=1, max_length=3)
+    research_intents: tuple[ResearchIntentWire, ...] = Field(default=(), max_length=2)

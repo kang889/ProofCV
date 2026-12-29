@@ -562,86 +562,108 @@ def _call(fn, *args):
 
 def _build_skills_tab(store, settings, run, result):
     from proofcv.workflow import research
-    st.caption("Develop the experience this job asks for. Learning plans never change your resume score — "
-               "they are future work. Add verified evidence through Edit inputs once you have it.")
-
     targets = research.build_skill_targets(store, run.run_id)
-    # Separate hard eligibility / preference (never a 'skill gap') from demonstrable qualification gaps.
-    if targets:
-        st.markdown("**Not fully evidenced qualifications**")
-        for target in targets:
-            st.write(f"• {target.label} · {target.priority} · {target.status.replace('_', ' ')}")
-    else:
-        st.info("No confirmed skill gaps to research right now. Either every scored requirement is met, or "
-                "the gaps still need investigation on the Improve resume tab.")
-
+    # D3/D4 simplified header: a count from the actual target state, one primary action.
+    st.subheader("Build skills")
+    st.write(f"**{len(targets)} requirement(s) to improve**")
     plan = store.research_for(run.run_id)
     stale = plan is not None and research.is_stale(store, plan)
-    if stale:
-        st.warning("Your inputs or gaps changed since this plan was researched. Search again for a fresh plan.")
 
-    # One explicit research event = consent to generic public search and model cost.
-    st.caption("Search public resources using generic skill terms; no resume, job text or repository "
-               "identity is sent to search. Uses your configured model and may cost credits.")
-    label = "Find projects and resources" if plan is None or stale else "Search again"
-    if st.button(label, key=f"research-{run.run_id}", disabled=not targets):
-        with st.status("Researching public projects and resources…", expanded=True) as status:
+    st.caption("Uses your configured AI to plan next steps from your gaps and existing work. "
+               "May use credits; public searches use only general skill terms. Plans never change your score.")
+    label = "Get my improvement plan" if plan is None or stale else "Regenerate plan"
+    if st.button(label, key=f"research-{run.run_id}", type="primary", disabled=not targets):
+        with st.status("Planning your next steps with AI…", expanded=True) as status:
             try:
                 plan = asyncio.run(research.run_research(store, settings, run.run_id))
-                status.update(label="Research complete", state="complete")
+                status.update(label="Plan ready", state="complete")
             except WorkflowError as exc:
-                status.update(label="Research could not complete", state="error")
+                status.update(label="Could not generate a plan", state="error")
                 st.error(str(exc))
                 return
             st.rerun()
-
+    if not targets:
+        st.info("No confirmed skill gaps to plan. Either every scored requirement is met, or the gaps "
+                "still need investigation on the Improve resume tab.")
+        return
+    if stale:
+        st.warning("Your inputs or gaps changed since this plan was generated. Regenerate for a fresh plan.")
     if plan is None:
         return
     _render_research_plan(store, run, plan)
 
 
 def _render_research_plan(store, run, plan):
+    from proofcv.workflow import research
     labels = {r.requirement_id: r.label for r in run.requirements}
-    if plan.status == "no_targets":
-        st.info(plan.notes or "No confirmed skill gaps to research.")
+    # Distinct plan-generation status vs lookup status (D4).
+    if plan.plan_status == "no_targets" or plan.status == "no_targets":
+        st.info(plan.notes or "No confirmed skill gaps to plan.")
         return
-    if not plan.recommendations:
-        reason = {"no_results": "No matching public resources were found for these skills.",
-                  "unavailable": "Public resources could not be read. Try again later.",
-                  "budget_exhausted": "The research budget was exhausted."}.get(plan.status, plan.notes)
-        st.info(reason or "No researched recommendations are available.")
+    if plan.plan_status == "model_error" or not plan.recommendations:
+        st.error(plan.notes or "The planning model did not return a usable plan. Try again.")
         return
-    st.markdown("**Recommended activities** (future work · not scored)")
+    project_names = _project_names(store, run.run_id)
+    verified_refs = any(o.url for o in plan.observations)
+    if not verified_refs:
+        st.caption("ℹ **AI-generated plan — references not verified.**")
     obs_by_id = {o.resource_id: o for o in plan.observations}
-    for rec in plan.recommendations:
-        with st.container(border=True):
-            st.markdown(f"**{rec.title}**")
-            gaps = ", ".join(labels.get(k, k) for k in rec.target_requirement_ids)
-            st.caption(f"Addresses · {gaps} · {rec.type.replace('_', ' ')} · {rec.difficulty} · "
-                       f"{rec.estimated_hours} ({rec.time_label})")
-            if rec.offline:
-                st.caption("Offline practice idea — not researched.")
-            st.write(rec.why_relevant)
-            if rec.tasks:
-                st.markdown("Tasks:")
-                for task in rec.tasks:
-                    st.write(f"• {task}")
-            if rec.artifact:
-                st.caption(f"Deliverable · {rec.artifact}")
-            if rec.acceptance_checks:
-                st.caption("Completion criteria · " + "; ".join(rec.acceptance_checks))
-            # Real clickable references from actual observed resources.
-            for ref in rec.source_refs:
-                obs = obs_by_id.get(ref)
-                if obs and obs.url:
-                    access = {"read": "read", "catalog_only": "link", "metadata_only": "metadata only",
-                              "unavailable": "could not check"}.get(obs.access, obs.access)
-                    st.markdown(f"🔗 [{obs.title or obs.url}]({obs.url}) · {obs.publisher} · {access}")
-                    if obs.notes:
-                        st.caption(obs.notes)
-            if rec.limitation:
-                st.caption(f"⚠ {rec.limitation}")
-    with st.expander("Research details"):
+    for position, rec in enumerate(plan.recommendations):
+        _render_recommendation(rec, position, labels, obs_by_id, project_names)
+    with st.expander("Learning plan details"):
+        st.caption(f"Plan status · {plan.plan_status} · lookup · {plan.lookup_status}")
         st.caption(f"Search terms (generic, no PII) · {', '.join(plan.terms) or 'none'}")
         st.caption(f"Resources observed · {len(plan.observations)}")
         st.caption("Learning plans are never added to your resume evidence or score.")
+
+
+def _render_recommendation(rec, position, labels, obs_by_id, project_names):
+    heading = "Recommended first" if position == 0 else "Alternative"
+    with st.container(border=True):
+        st.markdown(f"**{heading}**")
+        title = rec.title
+        # Hydrate an opaque project ref to its real local name only when valid.
+        if rec.candidate_project_ref and rec.candidate_project_ref in project_names:
+            title = title.replace("your existing project", project_names[rec.candidate_project_ref])
+        st.markdown(f"### {title}")
+        gaps = ", ".join(labels.get(k, k) for k in rec.target_requirement_ids)
+        st.caption(f"{rec.type.replace('_', ' ')} · {rec.difficulty} · {rec.estimated_hours} "
+                   f"({rec.time_label})")
+        st.caption(f"Addresses · {gaps}")
+        st.write(f"**Why this:** {rec.why_relevant}")
+        if rec.prerequisites:
+            st.caption("Prerequisites · " + "; ".join(rec.prerequisites))
+        if rec.tasks:
+            st.markdown("**Tasks**")
+            for i, task in enumerate(rec.tasks, start=1):
+                st.write(f"{i}. {task}")
+        if rec.artifact:
+            st.write(f"**Deliverable:** {rec.artifact}")
+        if rec.acceptance_checks:
+            st.write("**Done when:** " + "; ".join(rec.acceptance_checks))
+        refs = [obs_by_id.get(ref) for ref in rec.source_refs]
+        refs = [o for o in refs if o and o.url]
+        if refs:
+            st.markdown("**Resources**")
+            for obs in refs:
+                access = {"read": "read", "catalog_only": "link", "metadata_only": "metadata only",
+                          "unavailable": "could not check"}.get(obs.access, obs.access)
+                st.markdown(f"🔗 [{obs.title or obs.url}]({obs.url}) · {obs.publisher} · {access}")
+                if obs.notes:
+                    st.caption(obs.notes)
+        else:
+            st.caption("No verified references — this plan is AI-generated.")
+        if rec.limitation:
+            st.caption(f"⚠ Limits: {rec.limitation}")
+
+
+def _project_names(store, original_grade_id):
+    # Map opaque project refs (project_1, …) to real imported-repo display names for local hydration.
+    session = store.improvement_for(original_grade_id)
+    if session is None:
+        return {}
+    from proofcv.workflow import improve
+    names = {}
+    for i, src in enumerate((s for s in improve.imported_sources(store, session) if s.kind == "repo"), start=1):
+        names[f"project_{i}"] = src.title
+    return names

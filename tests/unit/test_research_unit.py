@@ -73,3 +73,37 @@ def test_read_github_readme_pins_commit_and_bounds_content():
     out = research._read_github_readme("owner/repo", transport=httpx.MockTransport(respond))
     assert out["access"] == "read" and out["version"] == "a" * 40 and out["content_hash"]
     assert "small public example" in out["summary"]
+
+
+def test_sanitize_terms_keeps_meaningful_tokens_from_long_labels():
+    # The old terms_for_targets pooled labels and truncated to five tokens, dropping concepts. The
+    # corrected sanitiser drops stopwords so meaningful domain nouns survive from a long label.
+    label = "Basic knowledge of operational best practices and regulatory requirements".split()
+    terms = research.sanitize_terms(label)
+    assert "basic" not in terms and "knowledge" not in terms and "of" not in terms and "and" not in terms
+    assert "operational" in terms or "regulatory" in terms or "practices" in terms
+
+
+def test_sanitize_terms_validates_multiword_phrases_token_by_token():
+    terms = research.sanitize_terms(["trade reconciliation", "securities settlement", "drop/this",
+                                     "user@host", "custody operations"])
+    assert "trade reconciliation" in terms and "securities settlement" in terms
+    assert "custody operations" in terms
+    assert not any("/" in t or "@" in t for t in terms)
+
+
+def test_validate_draft_rejects_foreign_target_ids():
+    from proofcv.schemas import PlanActivityWire, PlanDraftWire
+    from proofcv.workflow.research import SkillTarget, validate_draft
+    targets = (SkillTarget("req-real", "SQL querying", "required", "none_found"),)
+    foreign = PlanActivityWire(target_ids=("req-foreign",), type="new_practice_project",
+                               title="Build a synthetic SQL reporting exercise",
+                               why_relevant="Builds SQL evidence from a focused query exercise.",
+                               difficulty="beginner",
+                               tasks=("Create two synthetic tables with overlapping ids.",
+                                      "Write JOIN and GROUP BY queries returning totals.",
+                                      "Add a test asserting the expected rows."),
+                               artifact="A .sql file and expected-output fixture.",
+                               acceptance_checks=("Query returns expected rows.", "Test passes."),
+                               limitation="SQL basics only; not professional experience.")
+    assert validate_draft(PlanDraftWire(activities=(foreign,)), targets) == []

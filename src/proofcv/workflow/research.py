@@ -1,45 +1,77 @@
-"""D3/D4 bounded public-resource skill-gap research.
+"""D3/D4 model-first skill-gap improvement planner with bounded public-resource enrichment.
 
-Completely separate from grading and candidate evidence: triggered only by an explicit "Find
-projects and resources" action, never from upload/tab/refresh. Public search requests use only a
-vetted list of generic skill nouns — never resume, job text, repository identity or any PII. A
-ResearchPlan is future work, never candidate evidence, and never changes the resume score.
+Triggered only by an explicit "Get my improvement plan" action — never from upload/tab/refresh. The
+configured model plans 1-3 tailored activities FIRST, from a redacted PlanningContext (gaps + the
+candidate's own verified skills/project summaries), and the validated draft is persisted BEFORE any
+external I/O. Optional bounded scoped-MCP research then enriches the draft with real observed
+references; if lookup fails or finds nothing, the validated AI plan is kept and labelled
+"references not verified". The model never supplies URLs — the server maps validated observation IDs
+to canonical links. Public search requests carry only generic skill terms, never resume, job text,
+repository identity or any PII. A ResearchPlan is future work: never candidate evidence, never scored.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 
 import httpx
 
 from proofcv.schemas import (
-    GapState, Recommendation, ResearchPlan, ResourceObservation, SourceType, digest,
+    GapState, PlanDraftWire, Recommendation, ResearchPlan, ResourceObservation, SourceType, digest,
 )
 from proofcv.workflow.improve import grade_complete, rubric_fingerprint
 from proofcv.workflow.scoring import rubric_rows
+from proofcv.workflow.service import provider_for
 from proofcv.workflow.state import WorkflowError
 
 # Caps (D3 §5): bounded research allowance within the shared root budget.
 MAX_TARGETS = 3
 MAX_TERMS = 5
-GENERIC_STOP = {"the", "and", "with", "for", "experience", "years", "team", "work", "strong"}
+MAX_INTENTS = 2
+GENERIC_STOP = {"the", "and", "with", "for", "experience", "years", "team", "work", "strong",
+                "basic", "knowledge", "of", "a", "an", "to", "in", "on", "skills", "ability"}
 TERM = re.compile(r"[A-Za-z][A-Za-z0-9+#.-]{0,30}")
+
+PLAN_INSTRUCTION = (
+    "You are a candidate-side learning planner. Work from the missing qualification component(s) and "
+    "the candidate's existing verified skills and project summaries. Design the smallest realistic "
+    "activity that produces inspectable evidence — never a restatement of the requirement. Prefer "
+    "extending an existing project when one is genuinely applicable (use its opaque ref); otherwise a "
+    "standalone mini-project, a practical non-coding exercise, a study resource, or a role simulation. "
+    "If there is no repository, design a feasible standalone activity. Give 3-5 concrete ordered tasks "
+    "with real inputs and outputs, one tangible artifact and at least two measurable completion checks. "
+    "Explain limits honestly: a practice activity never replaces employment, regulated credentials or "
+    "employer judgment, and adds no resume points until verified. Do NOT invent URLs, named courses, "
+    "durations or citations — leave research to the optional enrichment step. Optionally add up to two "
+    "research intents with generic domain nouns (no identities, URLs or job phrases) to look up real "
+    "references. Return 1-3 distinct tailored activities, best first."
+)
 
 
 # --------------------------------------------------------------- privacy: term sanitisation
 
 def sanitize_terms(raw_terms) -> tuple[str, ...]:
-    # Input: candidate-derived generic nouns | Action: keep only safe short domain/technology tokens,
-    # reject URLs, emails, @, paths, quotes and anything resembling PII | Output: ≤5 vetted terms.
+    # Input: model-selected generic nouns/short phrases | Action: keep only safe short domain tokens,
+    # split multiword phrases and validate each token, drop URLs/emails/@/paths/quotes/stopwords/PII |
+    # Output: <=5 vetted terms. A short phrase is validated token-by-token, not as free search syntax.
     out = []
-    for term in raw_terms:
-        term = (term or "").strip().casefold()
-        if (not term or len(term) > 80 or " " in term or "@" in term or "/" in term
-                or any(c in term for c in "\"'<>\\:") or "http" in term):
+    for raw in raw_terms:
+        raw = (raw or "").strip().casefold()
+        if not raw or len(raw) > 80 or "@" in raw or "/" in raw or "http" in raw:
             continue
-        if not TERM.fullmatch(term) or term in GENERIC_STOP:
+        if any(c in raw for c in "\"'<>\\:"):
             continue
-        if term not in out:
-            out.append(term)
+        # A multiword phrase: validate each constituent token, keep the phrase only if all are clean.
+        tokens = raw.split()
+        if not tokens or len(tokens) > 4:
+            continue
+        if any(not TERM.fullmatch(tok) or tok in GENERIC_STOP for tok in tokens):
+            # Drop stopwords but keep a meaningful remainder for single-concept phrases.
+            tokens = [tok for tok in tokens if TERM.fullmatch(tok) and tok not in GENERIC_STOP]
+            if not tokens:
+                continue
+        phrase = " ".join(tokens)
+        if phrase and phrase not in out:
+            out.append(phrase)
         if len(out) >= MAX_TERMS:
             break
     return tuple(out)
@@ -58,7 +90,7 @@ class SkillTarget:
 def build_skill_targets(store, original_grade_id: str) -> tuple[SkillTarget, ...]:
     # Input: original grade id | Action: locally determine eligible skill gaps (missing/partial/
     # unclear qualifications with a completed candidate investigation and no supported edit yet),
-    # required-before-preferred, in posting order | Output: ≤3 targets. No hard eligibility/preference.
+    # required-before-preferred, in posting order | Output: <=3 targets. No hard eligibility/preference.
     saved = store.load_run(original_grade_id)
     if saved is None or not grade_complete(saved[0]):
         return ()
@@ -96,13 +128,56 @@ def _priority(grade, requirement_id):
     return row.category.value if row else "preferred"
 
 
-def terms_for_targets(targets) -> tuple[str, ...]:
-    # Derive a vetted generic term list from target labels (technology/domain nouns only).
-    words = []
-    for target in targets:
-        for token in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*", target.label):
-            words.append(token)
-    return sanitize_terms(words)
+# --------------------------------------------------------------- redacted planning context
+
+@dataclass
+class ProjectSummary:
+    ref: str            # opaque local id, e.g. project_1
+    label: str          # candidate-visible display name (hydrated locally, never sent to public search)
+    summary: str        # short paraphrase of indexed content
+
+
+@dataclass
+class PlanningContext:
+    targets: list[dict] = field(default_factory=list)   # {id, component, status}
+    verified_skills: list[str] = field(default_factory=list)
+    projects: list[ProjectSummary] = field(default_factory=list)
+    stack: list[str] = field(default_factory=list)
+
+    def packet(self) -> dict:
+        # The redacted packet sent to the planning model: no PII, no raw repo/job, no identities.
+        return {
+            "targets": self.targets,
+            "verified_skills": self.verified_skills[:12],
+            "projects": [{"ref": p.ref, "summary": p.summary[:280]} for p in self.projects[:3]],
+            "stack": self.stack[:12],
+        }
+
+
+def build_planning_context(store, original_grade_id, targets, provider) -> PlanningContext:
+    # Input: grade + targets | Action: assemble a redacted context — met qualification labels as
+    # verified skills, pseudonymised imported-repo summaries, general stack | Output: PlanningContext.
+    grade = store.load_run(original_grade_id)[0]
+    session = store.improvement_for(original_grade_id)
+    result = rubric_rows(grade.requirements, grade.matches, set(grade.pending_requirements),
+                         score_policy=grade.score_policy)
+    verified = [provider.clean(r.label) for r in result.rows
+                if r.scored and not r.pending and _is_direct(grade, r.requirement_id)]
+    projects = []
+    if session is not None:
+        from proofcv.workflow import improve
+        for i, src in enumerate(improve.imported_sources(store, session), start=1):
+            if src.kind == "repo":
+                projects.append(ProjectSummary(ref=f"project_{i}", label=src.title,
+                                               summary=provider.clean(src.preview or src.title)))
+    ctx = PlanningContext(
+        targets=[{"id": t.requirement_id, "component": provider.clean(t.label), "status": t.status}
+                 for t in targets],
+        verified_skills=list(dict.fromkeys(verified)),
+        projects=projects,
+        stack=list(dict.fromkeys(verified))[:8],
+    )
+    return ctx
 
 
 # --------------------------------------------------------------- real public GitHub search
@@ -198,83 +273,243 @@ def _read_github_readme(full, *, transport=None, deadline_seconds=10) -> dict:
             "summary": content[:400], "license": (meta.get("license") or {}).get("spdx_id", "") or ""}
 
 
+# --------------------------------------------------------------- model-first planning
+
+def _is_generic_restatement(activity, target_labels) -> bool:
+    # Reject a draft activity that merely restates the requirement or uses placeholder tasks.
+    title = activity.title.casefold()
+    if any(label.casefold().strip() == title for label in target_labels):
+        return True
+    placeholder = re.compile(r"build (an?|a small) example|write at least one test$|do (the|this) (task|activity)",
+                             re.I)
+    specific = [t for t in activity.tasks if len(t.split()) >= 4 and not placeholder.search(t)]
+    return len(specific) < 2
+
+
+def validate_draft(draft: PlanDraftWire, targets) -> "list[PlanActivityValidated]":
+    # Input: model draft + local targets | Action: reject foreign target IDs, generic restatements and
+    # unknown project refs; keep valid tailored activities | Output: validated activities (may be empty).
+    target_ids = {t.requirement_id for t in targets}
+    labels = {t.requirement_id: t.label for t in targets}
+    out = []
+    for act in draft.activities:
+        tids = tuple(t for t in act.target_ids if t in target_ids)
+        if not tids:
+            continue
+        if _is_generic_restatement(act, [labels[t] for t in tids]):
+            continue
+        out.append(PlanActivityValidated(act, tids))
+    return out
+
+
+@dataclass
+class PlanActivityValidated:
+    wire: object            # PlanActivityWire
+    target_ids: tuple
+
+
+async def _draft_plan(store, settings, original_grade_id, targets, provider):
+    # First substantive model call, BEFORE any external I/O. Demo/tests script a deterministic draft;
+    # the live path calls provider.structured(PlanDraftWire, ...) over the redacted planning packet.
+    ctx = build_planning_context(store, original_grade_id, targets, provider)
+    # Demo/offline path: a scripted deterministic draft. Decide by the PROVIDER's own settings so an
+    # injected non-demo provider (tests / live) always exercises the real structured planner.
+    prov_settings = getattr(provider, "settings", settings)
+    if prov_settings.provider == "demo" and getattr(provider, "client", None) is None:
+        return _demo_draft(ctx, targets), ctx
+    from proofcv.workflow.provider import ProviderError
+    provider.attach_budget(store, original_grade_id, "research")
+    try:
+        draft = await provider.structured(PlanDraftWire, PLAN_INSTRUCTION, ctx.packet(), wire=PlanDraftWire)
+    except (ProviderError, ValueError, TypeError, KeyError) as exc:
+        raise PlanModelError(str(exc)) from exc
+    return draft, ctx
+
+
+class PlanModelError(WorkflowError):
+    pass
+
+
+def _demo_draft(ctx: PlanningContext, targets) -> PlanDraftWire:
+    # Deterministic scripted planner for demo/tests: a concrete, non-generic activity per target with
+    # real per-intent generic terms. Mirrors a model response shape; NEVER a hardcoded live claim.
+    from proofcv.schemas import PlanActivityWire, ResearchIntentWire
+    activities = []
+    intents = []
+    project_ref = ctx.projects[0].ref if ctx.projects else ""
+    for i, target in enumerate(targets[:MAX_TARGETS]):
+        component = target.label
+        concept = _concept_terms(component)
+        use_project = i == 0 and bool(project_ref)
+        activities.append(PlanActivityWire(
+            target_ids=(target.requirement_id,),
+            type="extend_existing_project" if use_project else "new_practice_project",
+            title=(f"Add a {concept[0]} module to your existing project" if use_project
+                   else f"Build a small {concept[0]} project with synthetic data"),
+            why_relevant=(f"“{component}” is not yet evidenced. "
+                          + ("Extending your existing project reuses real work and avoids a large new build."
+                             if use_project else
+                             "A focused standalone build produces inspectable evidence quickly.")),
+            difficulty="intermediate",
+            estimated_hours="4-8h",
+            prerequisites=(),
+            tasks=(f"Generate synthetic records relevant to {concept[0]}.",
+                   f"Implement the core {concept[0]} logic with clear inputs and outputs.",
+                   "Add tests for a normal case and an intentionally broken case.",
+                   "Produce an output report and document how to run and verify it."),
+            artifact=f"A small {concept[0]} module with synthetic records, an output report and tests.",
+            acceptance_checks=("The normal case produces the expected output.",
+                               "Introduced errors are detected and reported."),
+            limitation=f"This demonstrates {concept[0]} basics only; it does not establish professional "
+                       "experience, regulated credentials or employer judgment, and adds no resume points "
+                       "until you add verifiable evidence.",
+            candidate_project_ref=project_ref if use_project else "",
+        ))
+        if len(intents) < MAX_INTENTS:
+            intents.append(ResearchIntentWire(target_id=target.requirement_id,
+                                              kind="any", terms=tuple(concept[:3])))
+    return PlanDraftWire(activities=tuple(activities), research_intents=tuple(intents))
+
+
+def _concept_terms(label: str) -> list[str]:
+    # Extract meaningful generic concept nouns from a (possibly long) requirement label.
+    tokens = [t for t in re.findall(r"[A-Za-z][A-Za-z0-9+#.-]*", label.casefold())
+              if t not in GENERIC_STOP and len(t) > 2]
+    return tokens or [label.casefold()[:20] or "skill"]
+
+
 # --------------------------------------------------------------- bounded research orchestration
 
-async def run_research(store, settings, original_grade_id: str, *, transport=None) -> ResearchPlan:
-    # Input: explicit research consent on a completed grade | Action: locally plan safe targets, run a
-    # bounded scoped-MCP research loop (demo scripts it; live model directs it), validate observed
-    # results, build ≤3 ranked recommendations | Output: a persisted ResearchPlan. Never touches score.
+async def run_research(store, settings, original_grade_id: str, *, transport=None, provider=None) -> ResearchPlan:
+    # D3 model-first: plan (model) -> persist draft -> optional scoped MCP enrichment -> finalise.
+    # A valid draft is ALWAYS kept, even with no repo, no search hits or a lookup failure. A model
+    # failure yields an explicit model_error, never a fabricated plan. The score is never touched.
     saved = store.load_run(original_grade_id)
     if saved is None or not grade_complete(saved[0]):
-        raise WorkflowError("Finish the assessment before researching skill gaps.")
+        raise WorkflowError("Finish the assessment before building a skill plan.")
     grade = saved[0]
     session = store.improvement_for(original_grade_id)
     targets = build_skill_targets(store, original_grade_id)
     comparison_id = session.revised_grade_id if session else ""
-    terms = terms_for_targets(targets)
+    if provider is None:
+        from proofcv.workflow.grade import resume_snapshot
+        from proofcv.schemas import SourceType as _ST
+        from proofcv.workflow.grade import authorized_ids
+        resume_id = next(iter(authorized_ids(store, original_grade_id, _ST.RESUME)), None)
+        provider = provider_for(settings, resume_snapshot(store, resume_id)) if resume_id else None
     plan = ResearchPlan(
         original_grade_id=original_grade_id, comparison_grade_id=comparison_id,
         rubric_hash=rubric_fingerprint(grade), manifest_hash=session.manifest_hash if session else "",
         gap_fingerprint=digest("|".join(f"{t.requirement_id}:{t.status}" for t in targets)),
-        model="synthetic-demo/v1" if settings.provider == "demo" else _model_identity(settings),
-        terms=terms,
+        model="synthetic-demo/v1" if settings.provider == "demo" else (provider.identity if provider else "unknown"),
     )
     if not targets:
-        plan = plan.model_copy(update={"status": "no_targets",
-                                       "notes": "No confirmed skill gaps to research. "
-                                                "Hard eligibility and preferences are excluded."})
-        return store.save_research(plan)
-    if not terms:
-        plan = plan.model_copy(update={"status": "no_results",
-                                       "notes": "The skills could not be safely generalised for public search."})
-        return store.save_research(plan)
-    # Persist terms first so the research MCP server can read the vetted allowlist.
+        return store.save_research(plan.model_copy(update={
+            "status": "no_targets", "plan_status": "no_targets", "lookup_status": "not_run",
+            "notes": "No confirmed skill gaps to plan. Hard eligibility and preferences are excluded."}))
+
+    # 1) Model planning draft FIRST — before any external I/O.
+    try:
+        draft, ctx = await _draft_plan(store, settings, original_grade_id, targets, provider)
+    except PlanModelError as exc:
+        return store.save_research(plan.model_copy(update={
+            "status": "unavailable", "plan_status": "model_error", "lookup_status": "not_run",
+            "notes": f"The planning model did not return a usable plan: {exc}. Try again."}))
+    valid = validate_draft(draft, targets)
+    if not valid:
+        return store.save_research(plan.model_copy(update={
+            "status": "unavailable", "plan_status": "model_error", "lookup_status": "not_run",
+            "notes": "The model plan was generic or invalid. Try again."}))
+
+    # 2) Persist the validated draft IMMEDIATELY, independent of any external resource.
+    draft_recs = [_recommendation_from(act, []) for act in valid]
+    intents = _validated_intents(draft.research_intents, targets)
+    terms = tuple(dict.fromkeys(t for intent in intents for t in intent["terms"]))
+    plan = plan.model_copy(update={"recommendations": tuple(draft_recs[:3]), "terms": terms,
+                                   "plan_status": "ready_model", "lookup_status": "not_run",
+                                   "status": "ready",
+                                   "notes": "AI-generated plan — references not verified."})
     store.save_research(plan)
-    observations, notes = await _research_loop(store, settings, original_grade_id, terms, transport)
-    recommendations = _build_recommendations(targets, observations, session)
-    status = "ready" if recommendations else ("no_results" if observations else "unavailable")
-    plan = plan.model_copy(update={"observations": tuple(observations),
-                                   "recommendations": tuple(recommendations),
-                                   "status": status, "notes": notes})
-    return store.save_research(plan)
+
+    # 3) Optional bounded enrichment via scoped MCP. Keep the draft if lookup fails/finds nothing.
+    try:
+        observations, lookup_status = await _enrich(store, original_grade_id, intents)
+    except (OSError, TimeoutError, ExceptionGroup, ValueError):
+        observations, lookup_status = [], "unavailable"
+    recs = _rank(_enriched_recommendations(valid, observations), targets)
+    note = ("AI-generated plan — references not verified." if not observations
+            else "Plan enriched with observed public references.")
+    return store.save_research(plan.model_copy(update={
+        "observations": tuple(observations), "recommendations": tuple(recs),
+        "lookup_status": lookup_status, "status": "ready", "notes": note}))
 
 
-def _model_identity(settings):
-    from proofcv.workflow.provider import Provider
-    return Provider(settings).identity
+def _validated_intents(wire_intents, targets) -> list[dict]:
+    # Per-intent sanitisation (D3.2 §2): each intent keeps only vetted generic terms for its target.
+    target_ids = {t.requirement_id for t in targets}
+    out = []
+    for intent in wire_intents[:MAX_INTENTS]:
+        if intent.target_id not in target_ids:
+            continue
+        terms = sanitize_terms(intent.terms)
+        if not terms:
+            continue
+        out.append({"target_id": intent.target_id, "kind": intent.kind, "terms": list(terms)})
+    return out
 
 
-async def _research_loop(store, settings, original_grade_id, terms, transport):
-    # Connect the research-scoped MCP for the duration of this authorised run only. The demo path
-    # scripts deterministic tool choices; a live model would choose term IDs and kinds instead.
+async def _enrich(store, original_grade_id, intents):
+    # Model-selected discovery over the real --research stdio scope using per-intent vetted terms.
+    # Demo/offline catalog retrieval works without network; GitHub search uses the real transport.
     from proofcv.evidence import mcp_client
+    if not intents:
+        return [], "not_run"
+    # Persist the union of vetted terms so the research MCP server's allowlist is populated.
+    plan = store.research_for(original_grade_id)
+    if plan is not None:
+        union = tuple(dict.fromkeys(t for intent in intents for t in intent["terms"]))
+        store.save_research(plan.model_copy(update={"terms": union}))
     observations: list[ResourceObservation] = []
-    term_ids = list(range(len(terms)))
+    status = "no_match"
     try:
         async with mcp_client.connect(store, original_grade_id, research=True) as (session, schemas):
             names = {s["function"]["name"] for s in schemas}
             if "search_learning_resources" not in names:
-                return [], "The research tools were unavailable."
-            # 1) retrieve reviewed catalog resources, 2) read the most relevant one (demo-deterministic).
-            catalog = await mcp_client.call(session, "search_learning_resources",
-                                            {"term_ids": term_ids, "kind": "any"})
-            for row in catalog[:3]:
-                rid = row.get("resource_id")
-                if not rid:
-                    continue
-                read = await mcp_client.call_page(session, "read_public_resource", {"resource_id": rid})
-                observations.append(_observation_from(row, read))
-            # Also try a public repository example (bounded, filtered). Demo/offline returns no_match.
-            repos = await mcp_client.call(session, "search_project_repositories",
-                                          {"term_ids": term_ids, "kind": "example"})
-            for row in repos[:1]:
-                rid = row.get("resource_id")
-                if rid and "error" not in row:
-                    read = await mcp_client.call_page(session, "read_public_resource", {"resource_id": rid})
-                    observations.append(_observation_from(row, read))
+                return [], "unavailable"
+            term_ids = list(range(len(store.research_for(original_grade_id).terms)))
+            searches = 0
+            reads = 0
+            for intent in intents:
+                if searches >= 2:
+                    status = "cap_reached"
+                    break
+                searches += 1
+                rows = await mcp_client.call(session, "search_learning_resources",
+                                             {"term_ids": term_ids, "kind": intent["kind"]})
+                hits = [r for r in rows if r.get("resource_id") and "error" not in r]
+                if not hits:
+                    # A GitHub example search as a fallback when the catalog has no tag match.
+                    if searches < 2:
+                        searches += 1
+                        repos = await mcp_client.call(session, "search_project_repositories",
+                                                      {"term_ids": term_ids, "kind": "example"})
+                        hits = [r for r in repos if r.get("resource_id") and "error" not in r]
+                for row in hits[:2]:
+                    if reads >= 2:
+                        status = "cap_reached"
+                        break
+                    reads += 1
+                    read = await mcp_client.call_page(session, "read_public_resource",
+                                                      {"resource_id": row["resource_id"]})
+                    obs = _observation_from(row, read)
+                    observations.append(obs)
+                    if obs.access in {"read", "catalog_only"}:
+                        status = "found" if status in {"no_match", "found"} else "partial"
     except (OSError, TimeoutError, ExceptionGroup, ValueError):
-        return observations, "Some research sources were unavailable."
-    return observations, ""
+        return observations, ("partial" if observations else "unavailable")
+    if not observations:
+        return [], "no_match"
+    return observations, status
 
 
 def _observation_from(search_row, read_row) -> ResourceObservation:
@@ -301,98 +536,63 @@ def _valid_kind(value):
     return value if value in {"example", "project", "simulation", "documentation"} else "documentation"
 
 
-def _build_recommendations(targets, observations, session) -> list[Recommendation]:
-    # D4: deterministic eligibility/relevance gates, then ≤3 ranked actionable cards. At least one
-    # read/catalog observation must back a plan; metadata-only is a limited link, not proof of content.
+def _recommendation_from(act: "PlanActivityValidated", source_refs) -> Recommendation:
+    wire = act.wire
+    return Recommendation(
+        target_requirement_ids=act.target_ids,
+        missing_components=(),
+        type=wire.type,
+        title=wire.title,
+        why_relevant=wire.why_relevant,
+        difficulty=wire.difficulty,
+        estimated_hours=wire.estimated_hours or "unknown",
+        time_label="estimate" if wire.estimated_hours else "unknown",
+        prerequisites=wire.prerequisites,
+        tasks=wire.tasks,
+        artifact=wire.artifact,
+        acceptance_checks=wire.acceptance_checks,
+        source_refs=tuple(source_refs),
+        limitation=wire.limitation,
+        candidate_project_ref=wire.candidate_project_ref,
+    )
+
+
+def _enriched_recommendations(valid, observations) -> list[Recommendation]:
+    # Map observed references into each activity by shared target/concept. The model never supplies
+    # URLs; only server-validated observation IDs with real URLs become source_refs.
     usable = [o for o in observations if o.access in {"read", "catalog_only"} and o.url]
-    if not usable:
-        return []
     out = []
-    primary = targets[0]
-    refs = [o.resource_id for o in usable[:2]]
-    # Prefer extending an existing imported repo when the candidate has one.
-    has_repo = _candidate_has_repo(session)
-    rec_type = "extend_existing_project" if has_repo else "new_practice_project"
-    verb = "Extend your existing project to" if has_repo else "Build a small practice project to"
-    out.append(Recommendation(
-        target_requirement_ids=(primary.requirement_id,),
-        missing_components=(primary.label,),
-        type=rec_type,
-        title=f"{verb} demonstrate {primary.label}",
-        why_relevant=f"“{primary.label}” was not evidenced in your resume for this job. The linked resource "
-                     "shows a concrete, achievable way to build demonstrable experience.",
-        difficulty="intermediate",
-        estimated_hours="4-8h",
-        time_label="estimate",
-        prerequisites=(),
-        tasks=(f"Study the linked resource for {primary.label}.",
-               "Implement a small, synthetic-data example that exercises the skill.",
-               "Write at least one test for a normal and one for an edge case.",
-               "Document how to run and verify it."),
-        artifact="A small repository or document with working code/output and a short README.",
-        acceptance_checks=("The example runs and produces the expected output.",
-                           "Tests cover a normal and an edge case."),
-        source_refs=tuple(refs),
-        limitation="A practice project does not establish professional experience and adds no resume points "
-                   "until you add verifiable evidence through the normal assessment.",
-        candidate_project_ref="",
-    ))
-    # Up to two alternatives from remaining targets / simulations.
-    sims = [o for o in usable if o.kind == "simulation"]
-    for extra in targets[1:3]:
-        ref = next((o.resource_id for o in usable
-                    if extra.label.split()[0].casefold() in (o.summary + o.title).casefold()), refs[0])
-        out.append(Recommendation(
-            target_requirement_ids=(extra.requirement_id,),
-            missing_components=(extra.label,),
-            type="study_resource",
-            title=f"Study resource for {extra.label}",
-            why_relevant=f"“{extra.label}” is also not fully evidenced. Start with the linked official resource.",
-            difficulty="beginner",
-            estimated_hours="2-4h",
-            time_label="estimate",
-            tasks=(f"Read the linked resource for {extra.label}.",
-                   "Write a short note explaining the concept in your own words."),
-            artifact="A short written explanation or small exercise.",
-            acceptance_checks=("You can explain the concept without the source.",),
-            source_refs=(ref,),
-            limitation="Reading alone does not establish experience; add verifiable work to change your score.",
-        ))
-    if sims:
-        sim = sims[0]
-        out.append(Recommendation(
-            target_requirement_ids=(primary.requirement_id,),
-            missing_components=(primary.label,),
-            type="existing_external_activity",
-            title=f"Complete the {sim.title}",
-            why_relevant="A role-specific simulation gives structured practice for this area.",
-            difficulty="beginner",
-            estimated_hours=_sim_duration(sim),
-            time_label="published" if _sim_duration(sim) else "unknown",
-            tasks=("Follow the provider's own instructions to complete the simulation.",),
-            artifact="The provider's completion output.",
-            acceptance_checks=("You finish the simulation's own tasks.",),
-            source_refs=(sim.resource_id,),
-            limitation="A simulation is practice, not employment, and does not establish professional experience.",
-        ))
-    return out[:3]
+    for act in valid:
+        refs = []
+        concept = " ".join(_concept_terms(act.wire.title + " " + act.wire.why_relevant))
+        for obs in usable:
+            hay = (obs.summary + " " + obs.title).casefold()
+            if any(tok in hay for tok in concept.split()[:4]):
+                refs.append(obs.resource_id)
+        if not refs and usable:
+            refs = [usable[0].resource_id]
+        out.append(_recommendation_from(act, refs[:3]))
+    return out
 
 
-def _sim_duration(observation) -> str:
-    from proofcv.workflow.research_catalog import catalog_entry
-    entry = catalog_entry(observation.resource_id)
-    return entry.duration if entry else ""
+def _rank(recs, targets) -> list[Recommendation]:
+    # Deterministic gate: required-component coverage first, then stable order; dedupe by title.
+    required_ids = {t.requirement_id for t in targets if t.priority == "required"}
+    seen = set()
+    unique = []
+    for rec in recs:
+        key = rec.title.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(rec)
+    unique.sort(key=lambda r: 0 if required_ids & set(r.target_requirement_ids) else 1)
+    return unique[:3]
 
 
-def _candidate_has_repo(session) -> bool:
-    if session is None:
-        return False
-    return any(c.requirement_ids for c in session.changes) or bool(session.manifest_hash)
-
-
-def run_research_sync(store, settings, original_grade_id, *, transport=None):
+def run_research_sync(store, settings, original_grade_id, *, transport=None, provider=None):
     import asyncio
-    return asyncio.run(run_research(store, settings, original_grade_id, transport=transport))
+    return asyncio.run(run_research(store, settings, original_grade_id, transport=transport, provider=provider))
 
 
 def is_stale(store, plan: ResearchPlan) -> bool:
@@ -408,4 +608,3 @@ def is_stale(store, plan: ResearchPlan) -> bool:
     return (fingerprint != plan.gap_fingerprint or manifest != plan.manifest_hash
             or comparison != plan.comparison_grade_id
             or rubric_fingerprint(saved[0]) != plan.rubric_hash)
-
