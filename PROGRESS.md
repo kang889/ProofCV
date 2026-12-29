@@ -1,5 +1,31 @@
 # ProofCV progress
 
+## 2026-12-29 — One shared Improvements plan for multiple requirements
+
+- **Baseline at `543d836`.** A local three-gap, resume-only fixture with incomplete evidence checks displayed three Generate buttons. One planner dispatch saved a single project covering all three IDs. Improvements displayed that project, Plan details and Regenerate three times. The per-requirement renderer also fell back to the first project for unmapped rows. The planner's title-only deduplication could discard separate activities with the same name.
+- **Fix.** `results.py` uses one planning summary and action. It recommends the smallest set of projects covering the mapped IDs, uses model order to break ties after prioritizing required coverage, and lists uncovered requirements by name. Optional activities, public resources and plan details are expandable. Evidence reasons appear once with a retry for each affected requirement. `research.py` groups equivalent activities before saving the draft and after enrichment, preserving their valid target IDs and resource references.
+- **Offline tests.** `test_workspace_ui.py` and `test_r11_e2e.py` passed all 17 tests. Three targeted cases in `test_skill_research.py`, four in `test_r11_improve.py` and the foreign-ID case in `test_research_unit.py` passed all 8 tests. Coverage included shared and complementary projects, same-title distinct activities, foreign and unaddressed IDs, missing and failed evidence, qualification, one dispatch per explicit action, unchanged scores, stable rerenders, approval, DOCX export and frozen-rubric regrading. The provider used HTTPX MockTransport. Public GitHub fallback was stubbed for the offline test run while local MCP remained available. Paid API calls were zero.
+- **Rendered verification.** Chromium Playwright used a real Streamlit 1.55.0 app with a synthetic planner reply and mocked public lookup. At 1440×900 at 100%, 390×844 and 320×800, each view showed one shared generation action, one generated project covering three requirements, one Plan details section, one regeneration action and three targeted evidence retries. The score stayed 41.7%. Keyboard activation, tab switching, expanded details and reloads produced one total planner dispatch. Screenshots were inspected for readability, wrapping and clipping. Horizontal overflow was 0px at all three widths. Captures are in the ignored `.playwright-cli/shared-plan/` directory.
+- **Scope and tooling.** Followed the ProofCV verification skill and UI/UX Pro Max guidance on progressive disclosure and wrapping. The local Graphify index predated the Improvements symbols, so caller and test scope was verified directly in source. Frontend Design and Context7 were unavailable. This change uses the existing Streamlit and provider APIs. The full suite, a separate 200% browser zoom pass and live provider behavior were outside this verification.
+
+**Manual reproduction**
+
+```powershell
+# From the ProofCV root with the existing environment
+$env:PROOFCV_DATA_DIR = Join-Path $env:TEMP ("proofcv-shared-plan-" + [guid]::NewGuid())
+uv run --no-sync python tests/e2e/seed_improvements.py --multi
+uv run --no-sync streamlit run tests/e2e/seed_improvements.py --server.port 8599 -- --serve-shared
+```
+
+Open `http://localhost:8599` and select **Improvements**. Confirm three requirement scores
+and one **Generate my improvement plan** button. Click once to see one **Build a weather
+data audit on Linux** project covering three requirements, one **Regenerate plan** button,
+and the same 41.7% score. Open **Sources and evidence details** for the three retries.
+Switch to **Assessment**, return to **Improvements**, then reload and reopen the tab.
+The saved project remains visible. Use a fresh fixture to repeat the scripted check with
+`node tests/e2e/improvements.mjs http://localhost:8599 .playwright-cli/shared-plan <playwright-module-path>`
+and pass `PROOFCV_DATA_DIR` to Node. Set `PW_CHROME` if using a specific installed Chromium.
+
 ## 2026-12-29 (session 2) — Resume-based planning: eligibility veto fixed, rendered gate closed
 
 Implemented the remaining I1/I2 defect and completed the rendered acceptance that was previously

@@ -142,7 +142,7 @@ def test_adding_evidence_alone_does_not_change_original_score(store, monkeypatch
 
 
 def test_improvements_tab_generates_model_plan_through_ui(store, monkeypatch):
-    # I3/I4: the Improvements tab shows a per-requirement "Generate my improvement plan" action for a
+    # I3/I4: the Improvements tab shows "Generate my improvement plan" for a
     # checked gap (Docker in the demo); clicking it produces a rendered, actionable plan and never
     # changes the score.
     _settings(store, monkeypatch)
@@ -153,7 +153,8 @@ def test_improvements_tab_generates_model_plan_through_ui(store, monkeypatch):
     app = _click(app, "Generate my improvement plan")
     assert not app.exception
     # A concrete activity with numbered tasks renders (demo Docker plan).
-    assert any("Deliverable" in m.value for m in app.caption) or any("Done when" in m.value for m in app.caption)
+    fields = next(m.value for m in app.markdown if "**What to implement**" in m.value)
+    assert "**Expected deliverable**" in fields and "**Completion criteria**" in fields
     # The learning plan never moves the resume score.
     score_after = next(m.value for m in app.metric if m.label == "Resume match")
     assert score_after == score_before

@@ -369,69 +369,71 @@ def _retry(store, settings, run):
             st.error(str(exc))
 
 
-# --- I3 unified Improvements page: one card per requirement, one clear next action ----------------
+# --- I3 unified Improvements page --------------------------------------------------------------
 
 def _improvements_tab(store, settings, run, result):
-    # Build one ordered view model keyed by requirement, then render one card per requirement with a
-    # single next action: retry an incomplete check, answer a question, review a verified edit, or
-    # generate a development activity. Shared changes/plans appear once with all affected labels.
-    from proofcv.schemas import GapState, ReviewChoice
+    from proofcv.schemas import GapState
     from proofcv.workflow import research
+
     session = store.improvement_for(run.run_id)
     labels = {r.requirement_id: r.label for r in run.requirements}
-    priorities = {r.requirement_id: r.category.value for r in run.requirements}
-
+    priorities = {r.requirement_id: r.category.value.capitalize() for r in run.requirements}
     gaps = {g.requirement_id: g for g in (session.gaps if session else ())}
     changes_by_req = {}
     for change in (session.changes if session else ()):
         for rid in change.requirement_ids:
             changes_by_req.setdefault(rid, change)
-    plan = store.research_for(run.run_id)
-    plan_targets = {t.requirement_id for t in research.build_skill_targets(store, run.run_id)}
 
-    ordered = [row for row in result.rows if row.scored]
-    ordered.sort(key=lambda row: 0 if priorities.get(row.requirement_id) == "required" else 1)
-
+    target_ids = tuple(t.requirement_id for t in research.build_skill_targets(store, run.run_id))
+    ordered = [row for row in result.rows
+               if row.scored and (row.pending or not _is_met(run, row.requirement_id))]
+    ordered.sort(key=lambda row: priorities[row.requirement_id] != "Required")
+    planning_rows = [row for row in ordered if row.requirement_id in target_ids]
+    incomplete = {GapState.BLOCKED, GapState.UNCHECKED}
+    recovery = {}
     rendered_changes = set()
-    any_action = False
     for row in ordered:
         rid = row.requirement_id
-        if _is_met(run, rid) and not row.pending:
-            continue  # met rows need no improvement action
-        any_action = True
         gap = gaps.get(rid)
         change = changes_by_req.get(rid)
+        if rid in target_ids:
+            if gap is None or gap.state in incomplete:
+                recovery[rid] = gap
+            continue
         with st.container(border=True):
-            prio = priorities.get(rid, "preferred").capitalize()
             st.markdown(f"**{row.label}**")
-            st.caption(f"{prio} \u00b7 {score_string(row)}")
+            st.caption(f"{priorities[rid]} · {score_string(row)}")
             if row.pending:
                 _pending_card(store, settings, run, rid)
-            elif change is not None and change.change_id not in rendered_changes:
-                rendered_changes.add(change.change_id)
-                _edit_card(store, settings, session, change, labels)
+            elif change is not None:
+                if change.change_id not in rendered_changes:
+                    rendered_changes.add(change.change_id)
+                    _edit_card(store, settings, session, change, labels)
             elif gap is not None and gap.state == GapState.ASK and gap.question:
                 _question_card(store, settings, session, gap)
-            elif gap is not None and gap.state == GapState.SKIPPED and rid not in plan_targets:
+            elif gap is not None and gap.state == GapState.SKIPPED:
                 st.caption("You skipped this one. It stays skipped unless you re-run from Edit inputs.")
-            elif rid in plan_targets:
-                # I3/UX: an eligible document target leads with the plan. A genuinely failed or
-                # incomplete evidence stage is offered once, quietly, as a secondary retry — never
-                # a retry-only screen. "Based on your resume" is used when no check ran / no repo.
-                _learning_card(store, settings, run, rid, labels, plan)
-                _secondary_recovery(store, settings, session, rid, gap)
-            elif gap is None or gap.state in {GapState.BLOCKED, GapState.UNCHECKED}:
-                _recovery_card(store, settings, session, rid, gap)
+            elif gap is None or gap.state in incomplete:
+                recovery[rid] = gap
+                st.caption(_coverage_observation(run, rid))
             else:
                 st.caption("Checked. No verified resume change was found for this requirement.")
 
-    if not any_action:
+    if not ordered:
         st.success("Your resume covers all scored requirements.")
+    if planning_rows:
+        count = len(planning_rows)
+        st.subheader(f"{count} requirement{'s' if count != 1 else ''} to improve")
+        st.markdown("\n".join(f"- **{row.label}** · {score_string(row)} · {priorities[row.requirement_id]}"
+                              for row in planning_rows))
+        if count == 1:
+            st.caption(_coverage_observation(run, planning_rows[0].requirement_id))
+        _learning_plan(store, settings, run, target_ids, labels)
 
     if session is not None and improve_selected(session):
         _review_section(store, settings, session, labels)
 
-    _scope_details(store, session)
+    _scope_details(store, settings, run, session, labels, planning_rows, recovery)
 
 
 def improve_selected(session):
@@ -446,23 +448,6 @@ def _pending_card(store, settings, run, rid):
         st.caption(problem)
     if st.button("Retry assessment", key=f"imp-pending-{rid}", disabled=bool(problem)):
         _retry(store, settings, run)
-
-
-def _recovery_card(store, settings, session, rid, gap):
-    # Incomplete / unavailable / unchecked: never implies missing experience (I2/I3).
-    if session is None:
-        st.caption("This evidence check hasn't run yet. Re-analyse from Edit inputs.")
-        return
-    reason = gap.reason if gap and gap.reason else "This evidence check hasn't finished yet."
-    st.caption(f"We couldn't finish checking your evidence. {reason}")
-    problem = _improve_problem(store, settings, session)
-    if problem:
-        st.caption(f"Check model settings \u00b7 {problem}")
-        if st.button("Check model settings", key=f"imp-settings-{rid}"):
-            go("Inputs")
-        return
-    if st.button("Retry evidence check", key=f"imp-retry-{rid}"):
-        _run_investigation(store, settings, session, retry_ids=(rid,))
 
 
 def _question_card(store, settings, session, gap):
@@ -504,29 +489,31 @@ def _edit_card(store, settings, session, change, labels):
                 st.text(span.excerpt, width="stretch")
 
 
-def _learning_card(store, settings, run, rid, labels, plan):
-    # UX: lead with what the resume demonstrates and the uncovered component (never "you lack this"),
-    # then one obvious primary action. The evidence recovery line is added separately as secondary.
-    st.caption(_coverage_observation(run, rid))
-    if plan is not None and plan.plan_status == "ready_model" and plan.recommendations:
-        _plan_for_requirement(store, settings, run, plan, rid, labels)
-        return
-    if plan is not None and plan.plan_status == "model_error":
-        readiness = plan.notes.startswith(("[configuration]", "[unqualified]", "[model_unavailable]",
-                                           "[paid_budget]"))
-        st.caption(plan.notes.split("] ", 1)[-1] if "]" in plan.notes else plan.notes)
-        if readiness and st.button("Check model settings", key=f"plan-settings-{rid}"):
-            go("Inputs")
-            return
-    st.caption("Uses AI credits. Public searches use general skill terms. Your score stays the same.")
-    problem = _improve_problem(store, settings, store.improvement_for(run.run_id))
+def _learning_plan(store, settings, run, target_ids, labels):
+    from proofcv.workflow import research
+
+    plan = store.research_for(run.run_id)
+    ready = plan is not None and plan.plan_status == "ready_model" and bool(plan.recommendations)
+    if ready and research.is_stale(store, plan):
+        st.caption("This plan is out of date. Generate a new plan for the current requirements.")
+        ready = False
+    if ready:
+        _render_plan(store, run, plan, target_ids, labels)
+    elif plan is not None and plan.plan_status == "model_error":
+        st.caption(plan.notes.rsplit("] ", 1)[-1])
+
+    problem = provider_problem(_grade_provider(store, settings, run), run)
     if problem:
-        st.caption(f"Check model settings \u00b7 {problem}")
-        if st.button("Check model settings", key=f"plan-settings2-{rid}"):
+        st.caption(problem)
+        if st.button("Check model settings", key=f"plan-settings-{run.run_id}"):
             go("Inputs")
-        return
-    if st.button("Generate my improvement plan", key=f"plan-gen-{rid}", type="primary"):
-        _generate_plan(store, settings, run)
+    if ready or not problem:
+        action = "Regenerate plan" if ready else "Generate my improvement plan"
+        if st.button(action, key=f"plan-{run.run_id}-{action}", type="secondary" if ready else "primary",
+                     disabled=bool(problem)):
+            _generate_plan(store, settings, run)
+        st.caption("Live planning uses AI credits and shares limited resume and requirement details with "
+                   "your configured model. Public lookup uses general skill terms. Your score stays the same.")
 
 
 def _coverage_observation(run, rid):
@@ -541,41 +528,53 @@ def _coverage_observation(run, rid):
     return "This part of the requirement isn't shown yet. Build evidence with a short practice activity."
 
 
-def _secondary_recovery(store, settings, session, rid, gap):
-    # UX secondary line beside an eligible plan action. "Based on your resume" when no check ran /
-    # no repo was imported; a quiet retry only when a real stage actually failed and can resume.
-    from proofcv.schemas import GapState
-    if session is None or gap is None:
-        st.caption("Based on your resume. We couldn't check additional evidence.")
-        return
-    if gap.state == GapState.BLOCKED:
-        reason = gap.reason or "The evidence check didn't finish."
-        cols = st.columns([3, 1], vertical_alignment="center")
-        cols[0].caption(f"Based on your resume. {reason}")
-        problem = _improve_problem(store, settings, session)
-        if problem:
-            cols[1].caption("Model unavailable")
-        elif cols[1].button("Retry evidence check", key=f"imp-retry2-{rid}"):
-            _run_investigation(store, settings, session, retry_ids=(rid,))
-        return
-    if gap.state == GapState.RELATED:
-        st.caption("Partial coverage found. Some related evidence transfers; the rest needs practice.")
-        return
-    st.caption("Based on your resume. We couldn't check additional evidence.")
+def _render_plan(store, run, plan, target_ids, labels):
+    from itertools import combinations
 
+    from proofcv.workflow.research import group_recommendations
 
-def _plan_for_requirement(store, settings, run, plan, rid, labels):
+    recs = group_recommendations(plan.recommendations, target_ids)
+    covered_ids = {rid for rec in recs for rid in rec.target_requirement_ids}
+    # With at most three targets, prefer the fewest projects that cover every mapped requirement.
+    recommended = next(
+        group for count in range(len(target_ids) + 1) for group in combinations(recs, count)
+        if {rid for rec in group for rid in rec.target_requirement_ids} == covered_ids
+    )
+    alternatives = [rec for rec in recs if rec not in recommended]
     project_names = _project_names(store, run.run_id)
-    obs_by_id = {o.resource_id: o for o in plan.observations}
-    recs = [r for r in plan.recommendations if rid in r.target_requirement_ids] or list(plan.recommendations)[:1]
-    for position, rec in enumerate(recs[:3]):
-        _render_recommendation(rec, position, labels, obs_by_id, project_names)
+    if recommended:
+        st.divider()
+        st.subheader("Recommended project" if len(recommended) == 1 else "Recommended projects")
+        for rec in recommended:
+            _render_recommendation(rec, labels, target_ids, project_names)
+
+    uncovered = [labels[rid] for rid in target_ids if rid not in covered_ids]
+    if uncovered:
+        st.warning("Still to address · " + ", ".join(uncovered))
+
+    obs_by_id = {obs.resource_id: obs for obs in plan.observations if obs.url}
+    resources = [(rec, obs_by_id[ref]) for rec in recs for ref in rec.source_refs if ref in obs_by_id]
+    if resources:
+        with st.expander("Learning resources"):
+            for rec, obs in resources:
+                access = {"read": "read", "catalog_only": "suggested reading",
+                          "metadata_only": "metadata only", "unavailable": "could not check"}[obs.access]
+                details = (obs.publisher, access, rec.title if len(recs) > 1 else "")
+                st.markdown(f"[{obs.title or obs.url}]({obs.url}) · " + " · ".join(filter(None, details)))
+    if alternatives:
+        with st.expander("Alternative projects"):
+            for rec in alternatives:
+                _render_recommendation(rec, labels, target_ids, project_names)
     with st.expander("Plan details"):
-        st.caption(f"Plan status \u00b7 {plan.plan_status} \u00b7 lookup \u00b7 {plan.lookup_status}")
-        st.caption(f"Search terms (generic, no PII) \u00b7 {', '.join(plan.terms) or 'none'}")
-        st.caption("Uses AI credits. Your score stays the same.")
-        if st.button("Regenerate plan", key=f"plan-regen-{rid}"):
-            _generate_plan(store, settings, run)
+        st.caption("Synthetic demo plan" if plan.model == "synthetic-demo/v1" else "AI-generated plan")
+        lookup = {"not_run": "Public lookup did not run.", "found": "Public lookup found resources.",
+                  "partial": "Public lookup returned partial results.", "no_match": "No public resources matched.",
+                  "unavailable": "Public lookup was unavailable.", "cap_reached": "Public lookup reached its limit."}
+        st.caption(lookup[plan.lookup_status])
+        if not any(obs.access == "read" for _, obs in resources):
+            st.caption("No supporting links were verified.")
+        if plan.terms:
+            st.caption("Public search terms · " + ", ".join(plan.terms))
 
 
 def _generate_plan(store, settings, run):
@@ -670,18 +669,47 @@ def _review_section(store, settings, session, labels):
                            key=f"imp-dl-{session.id}")
 
 
-def _scope_details(store, session):
-    if session is None:
-        return
+def _scope_details(store, settings, run, session, labels, planning_rows, recovery):
+    from proofcv.schemas import GapState
     from proofcv.workflow import improve
-    sources = improve.imported_sources(store, session)
-    with st.expander("Sources and details"):
+
+    sources = improve.imported_sources(store, session) if session else ()
+    if not (sources or planning_rows or recovery):
+        return
+    with st.expander("Sources and evidence details"):
         if not sources:
-            st.caption("No repositories were imported. To add one, use Edit inputs.")
+            st.caption("Based on your resume.")
         for src in sources:
-            st.markdown(f"**{src.title}** \u00b7 {src.kind.replace('_', ' ')} \u00b7 {src.span_count} searchable excerpt(s)")
+            st.markdown(f"**{src.title}** · {src.kind.replace('_', ' ')}")
             if src.preview:
-                st.caption(f"\u201c{src.preview}\u201d")
+                st.caption(f"“{src.preview}”")
+        if len(planning_rows) > 1:
+            for row in planning_rows:
+                st.markdown(f"**{row.label}**")
+                st.caption(_coverage_observation(run, row.requirement_id))
+        if recovery and session is None:
+            st.caption("Additional evidence checks have not run.")
+        elif recovery:
+            st.markdown("**Incomplete evidence checks**")
+            issues = {}
+            for rid, gap in recovery.items():
+                reason = "The evidence check has not run for this requirement."
+                if gap is not None:
+                    reason = gap.reason or "The evidence check hasn't finished yet."
+                issues.setdefault(reason, []).append(rid)
+            problem = _improve_problem(store, settings, session)
+            if problem:
+                st.caption(problem)
+                if st.button("Check model settings", key=f"imp-settings-{run.run_id}"):
+                    go("Inputs")
+            for reason, ids in issues.items():
+                st.caption(reason)
+                for rid in ids:
+                    if not problem and recovery[rid] and recovery[rid].state in {GapState.BLOCKED, GapState.UNCHECKED}:
+                        if st.button(f"Retry evidence check · {labels[rid]}", key=f"imp-retry-{rid}"):
+                            _run_investigation(store, settings, session, retry_ids=(rid,))
+                    else:
+                        st.caption(labels[rid])
 
 
 def _call(fn, *args):
@@ -692,37 +720,28 @@ def _call(fn, *args):
         st.error(str(exc))
 
 
-def _render_recommendation(rec, position, labels, obs_by_id, project_names):
+def _render_recommendation(rec, labels, target_ids, project_names):
     title = rec.title
-    if rec.candidate_project_ref and rec.candidate_project_ref in project_names:
+    if rec.candidate_project_ref in project_names:
         title = title.replace("your existing project", project_names[rec.candidate_project_ref])
-    container = st.container(border=True) if position == 0 else st.expander(f"Other option \u00b7 {title}")
-    with container:
-        if position == 0:
-            st.markdown(f"**{title}**")
-        gaps = ", ".join(labels.get(k, k) for k in rec.target_requirement_ids)
-        st.caption(f"{rec.type.replace('_', ' ')} \u00b7 {rec.difficulty} \u00b7 {rec.estimated_hours} "
-                   f"({rec.time_label}) \u00b7 addresses {gaps}")
-        st.write(rec.why_relevant)
-        for i, task in enumerate(rec.tasks, start=1):
-            st.write(f"{i}. {task}")
-        if rec.artifact:
-            st.caption(f"Deliverable \u00b7 {rec.artifact}")
-        if rec.acceptance_checks:
-            st.caption("Done when \u00b7 " + "; ".join(rec.acceptance_checks))
-        refs = [obs_by_id.get(ref) for ref in rec.source_refs]
-        refs = [o for o in refs if o and o.url]
-        if refs:
-            with st.expander("View resources"):
-                for obs in refs:
-                    access = {"read": "read", "catalog_only": "suggested reading",
-                              "metadata_only": "metadata only", "unavailable": "could not check"}.get(
-                                  obs.access, obs.access)
-                    st.markdown(f"[{obs.title or obs.url}]({obs.url}) \u00b7 {obs.publisher} \u00b7 {access}")
-        else:
-            st.caption("No verified references \u2014 this is an AI-generated plan.")
-        if rec.limitation:
-            st.caption(f"\u26a0 {rec.limitation}")
+    st.markdown(f"#### {title}")
+    count = len(rec.target_requirement_ids)
+    coverage = f"Addresses {count} requirement{'s' if count != 1 else ''}"
+    if count != len(target_ids):
+        coverage += " · " + ", ".join(labels[rid] for rid in rec.target_requirement_ids)
+    metadata = [coverage, rec.difficulty.capitalize()]
+    effort = rec.estimated_hours.strip()
+    if effort.casefold() not in {"", "unknown", "unknown (unknown)", "n/a"}:
+        estimate = "Published effort" if rec.time_label == "published" else "Estimated effort"
+        metadata.append(f"{estimate} · {effort}")
+    st.caption(" · ".join(metadata))
+
+    tasks = "\n".join(f"{i}. {task}" for i, task in enumerate(rec.tasks, start=1))
+    checks = "\n".join(f"- {check}" for check in rec.acceptance_checks)
+    sections = (("Why this project", rec.why_relevant), ("What to implement", tasks),
+                ("Expected deliverable", rec.artifact), ("Completion criteria", checks),
+                ("Limitations", rec.limitation))
+    st.markdown("\n\n".join(f"**{heading}**\n\n{body}" for heading, body in sections if body))
 
 
 def _project_names(store, original_grade_id):

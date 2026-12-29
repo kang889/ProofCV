@@ -464,10 +464,10 @@ async def run_research(store, settings, original_grade_id: str, *, transport=Non
             "notes": "The model plan was generic or invalid. Try again."}))
 
     # 2) Persist the validated draft IMMEDIATELY, independent of any external resource.
-    draft_recs = [_recommendation_from(act, []) for act in valid]
+    draft_recs = _rank([_recommendation_from(act, []) for act in valid], targets)
     intents = _validated_intents(draft.research_intents, targets)
     terms = tuple(dict.fromkeys(t for intent in intents for t in intent["terms"]))
-    plan = plan.model_copy(update={"recommendations": tuple(draft_recs[:3]), "terms": terms,
+    plan = plan.model_copy(update={"recommendations": tuple(draft_recs), "terms": terms,
                                    "plan_status": "ready_model", "lookup_status": "not_run",
                                    "status": "ready",
                                    "notes": "AI-generated plan — references not verified."})
@@ -633,18 +633,30 @@ def _enriched_recommendations(valid, observations) -> list[Recommendation]:
     return out
 
 
-def _rank(recs, targets) -> list[Recommendation]:
-    # Deterministic gate: required-component coverage first, then stable order; dedupe by title.
-    required_ids = {t.requirement_id for t in targets if t.priority == "required"}
-    seen = set()
-    unique = []
+def group_recommendations(recs, target_ids) -> list[Recommendation]:
+    grouped = {}
+    identities = {}
     for rec in recs:
-        key = rec.title.casefold()
-        if key in seen:
+        matched = tuple(rid for rid in target_ids if rid in rec.target_requirement_ids)
+        if not matched:
             continue
-        seen.add(key)
-        unique.append(rec)
-    unique.sort(key=lambda r: 0 if required_ids & set(r.target_requirement_ids) else 1)
+        # Older saved plans have opaque IDs. Equivalent model activities can have different IDs.
+        identity = (rec.type, rec.candidate_project_ref, " ".join(rec.title.casefold().split()),
+                    rec.tasks, rec.artifact, rec.acceptance_checks)
+        key = identities.setdefault(rec.recommendation_id, identity)
+        if key in grouped:
+            existing = grouped[key]
+            matched = tuple(rid for rid in target_ids if rid in matched or rid in existing.target_requirement_ids)
+            refs = tuple(dict.fromkeys(existing.source_refs + rec.source_refs))
+            rec = existing.model_copy(update={"source_refs": refs[:6]})
+        grouped[key] = rec.model_copy(update={"target_requirement_ids": matched})
+    return list(grouped.values())
+
+
+def _rank(recs, targets) -> list[Recommendation]:
+    required_ids = {t.requirement_id for t in targets if t.priority == "required"}
+    unique = group_recommendations(recs, tuple(t.requirement_id for t in targets))
+    unique.sort(key=lambda rec: not required_ids.intersection(rec.target_requirement_ids))
     return unique[:3]
 
 

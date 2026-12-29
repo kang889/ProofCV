@@ -150,6 +150,7 @@ import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 
 from proofcv.config import OPENAI_ENDPOINT, TERRA_MODEL
 from proofcv.ingest.profile import add_document
@@ -164,7 +165,7 @@ def _official(store):
                     model=TERRA_MODEL, openai_base_url=OPENAI_ENDPOINT, data_dir=store.path.parent)
 
 
-def _plan_draft_response():
+def _plan_draft_response(activities=None):
     # A valid PlanDraftWire activity for the SQL gap, returned by the mocked Responses API.
     activity = {"target_ids": ["req-sql"], "type": "new_practice_project",
                 "title": "Build a synthetic SQL reporting exercise",
@@ -178,7 +179,8 @@ def _plan_draft_response():
                                       "The test passes on the synthetic fixture."],
                 "limitation": "Demonstrates SQL basics only; not professional experience, adds no points until verified.",
                 "candidate_project_ref": ""}
-    value = {"activities": [activity], "research_intents": []}
+    value = {"activities": [{**activity, **project} for project in (activities or [{}])],
+             "research_intents": []}
     return httpx.Response(200, json={
         "id": "resp_plan", "object": "response", "created_at": 1, "status": "completed",
         "model": TERRA_MODEL, "error": None, "incomplete_details": None,
@@ -190,19 +192,19 @@ def _plan_draft_response():
                   "output_tokens_details": {"reasoning_tokens": 10}}})
 
 
-def _live_transport(requests):
+def _live_transport(requests, activities):
     # Record every outbound Responses request and serve a PlanDraftWire reply; fail any other HTTP.
     def handler(request):
         body = json.loads(request.content)
         requests.append(body)
         name = body.get("text", {}).get("format", {}).get("name")
         if name == "PlanDraftWire":
-            return _plan_draft_response()
+            return _plan_draft_response(activities)
         return httpx.Response(500, json={"error": {"message": f"unexpected request {name}"}})
     return handler
 
 
-def _patch_live_http(monkeypatch, requests):
+def _patch_live_http(monkeypatch, requests, activities=None):
     # Inject a MockTransport into EVERY ChatOpenAI the production factory builds (app actions have no
     # paid_budget, so we attach our own async client). No provider_for/require_ready/structured stub.
     from proofcv.workflow import provider as provider_module
@@ -210,46 +212,56 @@ def _patch_live_http(monkeypatch, requests):
 
     def offline(**kwargs):
         kwargs.setdefault("http_async_client",
-                          httpx.AsyncClient(transport=httpx.MockTransport(_live_transport(requests))))
+                          httpx.AsyncClient(transport=httpx.MockTransport(_live_transport(requests, activities))))
         client = kwargs["http_async_client"]
-        client._transport = httpx.MockTransport(_live_transport(requests))
+        client._transport = httpx.MockTransport(_live_transport(requests, activities))
         client._mounts = {}
         return original(**kwargs)
 
     monkeypatch.setattr(provider_module, "ChatOpenAI", offline)
 
 
-def _seed_live_grade_with_sql_gap(store, settings):
+def _seed_live_grade_with_sql_gap(store, settings, *, extra_gaps=False,
+                                 evidence_state=GapState.NONE_FOUND, all_met=False):
     # Build a completed live-identity grade (Python met, SQL not) plus an improvement session whose
     # SQL gap is a COMPLETED NONE_FOUND check — the exact state where the plan action should run.
     from proofcv.workflow.provider import Provider
     identity = Provider(settings).identity
     resume, original = add_document(store, "resume.txt",
                                     b"Wrote Python scripts for a synthetic project.", SourceType.RESUME)
-    job, _ = add_document(store, "job.txt", b"Requirements\nRequired: Python\nRequired: SQL", SourceType.JOB)
-    reqs = (
+    reqs = [
         Requirement(requirement_id="req-py", excerpt="Required: Python", label="Python",
                     category=Category.REQUIRED, assessment_type="qualification"),
         Requirement(requirement_id="req-sql", excerpt="Required: SQL", label="SQL",
                     category=Category.REQUIRED, assessment_type="qualification"),
-    )
-    matches = (
-        Match(requirement_id="req-py", status=Status.DIRECT, rationale="Python shown.", ownership=Ownership.SELF_REPORTED),
-        Match(requirement_id="req-sql", status=Status.NOT_FOUND, rationale="SQL not shown."),
-    )
+    ]
+    if extra_gaps:
+        reqs.extend((
+            Requirement(requirement_id="req-linux", excerpt="Required: Linux", label="Linux",
+                        category=Category.REQUIRED, assessment_type="qualification"),
+            Requirement(requirement_id="req-tests", excerpt="Preferred: Automated testing", label="Automated testing",
+                        category=Category.PREFERRED, assessment_type="qualification"),
+        ))
+    posting = "Requirements\n" + "\n".join(req.excerpt for req in reqs)
+    job, _ = add_document(store, "job.txt", posting.encode(), SourceType.JOB)
+    matches = tuple(Match(requirement_id=req.requirement_id,
+                          status=Status.DIRECT if i == 0 or all_met else Status.NOT_FOUND,
+                          rationale=f"Resume assessment for {req.label}.") for i, req in enumerate(reqs))
     grade = Run(profile_version=digest("p"), job_version=digest("j"), model=identity, mode="grade",
-                prompt_version="r11", score_policy="resume-evidence-v2", requirements=reqs,
+                prompt_version="r11", score_policy="resume-evidence-v2", requirements=tuple(reqs),
                 matches=matches, status="investigated")
-    store.save_run(grade, job="Requirements\nRequired: Python\nRequired: SQL",
-                   sources=(resume.source_id, job.source_id))
-    # Minimal improvement session with a COMPLETED NONE_FOUND SQL gap (checked=True).
-    session = ImprovementSession(
-        original_grade_id=grade.run_id, evidence_run_id=grade.run_id, rubric_hash="r",
-        original_hash=digest(original), manifest_hash="", model=identity,
-        gaps=(GapDecision(requirement_id="req-sql", state=GapState.NONE_FOUND, checked=True,
-                          reason="Not shown in the sources checked."),),
-    )
-    store.create_improvement(session)
+    store.save_run(grade, job=posting, sources=(resume.source_id, job.source_id))
+    if evidence_state is not None and not all_met:
+        blocked = evidence_state == GapState.BLOCKED
+        session = ImprovementSession(
+            original_grade_id=grade.run_id, evidence_run_id=grade.run_id, rubric_hash="r",
+            original_hash=digest(original), manifest_hash="", model=identity,
+            gaps=tuple(GapDecision(requirement_id=req.requirement_id, state=evidence_state,
+                                   checked=not blocked, reason=("The evidence check did not finish." if blocked
+                                                                else "Not shown in the sources checked."))
+                       for req in reqs[1:]),
+        )
+        store.create_improvement(session)
     from proofcv.ingest.intake import attach, from_source, load_intake
     store.save_intake(attach(load_intake(store), from_source(resume, original, "file")).model_copy(
         update={"run_id": grade.run_id}))
@@ -390,6 +402,104 @@ def test_blocked_5of7_shows_plan_action_not_retry_only(store, monkeypatch):
     assert "req-ops" in rec.target_requirement_ids
     # The score is never touched by planning.
     assert store.load_run(grade.run_id)[0].matches == grade.matches
+
+
+@pytest.mark.parametrize("shape", ("shared", "complementary", "uncovered"))
+def test_multi_gap_plan_groups_projects_and_validates_coverage(store, monkeypatch, shape):
+    from proofcv import config
+
+    settings = _official(store)
+    monkeypatch.setattr(config, "load_settings", lambda: settings)
+    has_failed_evidence = shape != "complementary"
+    grade = _seed_live_grade_with_sql_gap(
+        store, settings, extra_gaps=True, evidence_state=GapState.BLOCKED if has_failed_evidence else None)
+    title = "Audit inventory records in a local reporting pipeline"
+    target_ids = ("req-sql", "req-linux", "req-tests")
+
+    if shape == "shared":
+        activities = [{"title": title, "target_ids": list(target_ids)}]
+    elif shape == "complementary":
+        activities = [
+            {"title": title, "target_ids": list(target_ids[:2])},
+            {"title": title, "target_ids": [target_ids[2]], "artifact": "A scheduled data-quality test suite."},
+            {"title": "Compare inventory totals in a spreadsheet", "target_ids": [target_ids[0]]},
+        ]
+    else:
+        activities = [
+            {"title": title, "target_ids": [target_ids[0]], "estimated_hours": ""},
+            {"title": title, "target_ids": [target_ids[2], "req-foreign"], "estimated_hours": ""},
+            {"title": "Unrelated exercise for a different posting", "target_ids": ["req-foreign"]},
+        ]
+
+    requests = []
+    _patch_live_http(monkeypatch, requests, activities)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=60)
+    app.session_state["live_qualification"] = _ready_qualification(settings)
+    app.run(timeout=60)
+    assert not app.exception and not requests
+    assert [tab.label for tab in app.tabs] == ["Assessment", "Improvements"]
+    score = next(metric.value for metric in app.metric if metric.label == "Resume match")
+    buttons = [button for button in app.button if button.label == "Generate my improvement plan"]
+    assert len(buttons) == 1
+    assert [heading.value for heading in app.subheader].count("3 requirements to improve") == 1
+    assert sum("Live planning uses AI credits" in caption.value for caption in app.caption) == 1
+    evidence = next(section for section in app.expander if section.label == "Sources and evidence details")
+    retries = [button for button in evidence.button if button.label.startswith("Retry evidence check")]
+    assert len(retries) == (3 if has_failed_evidence else 0)
+    assert len({button.key for button in retries}) == len(retries)
+    assert sum(caption.value == "The evidence check did not finish." for caption in evidence.caption) == (
+        1 if has_failed_evidence else 0)
+
+    app = buttons[0].click().run(timeout=90)
+    assert not app.exception
+    assert len(requests) == 1
+    plan = store.research_for(grade.run_id)
+    assert plan.plan_status == "ready_model"
+    assert [section.label for section in app.expander].count("Plan details") == 1
+    assert sum("Live planning uses AI credits" in caption.value for caption in app.caption) == 1
+    assert not any(button.label == "Generate my improvement plan" for button in app.button)
+    regenerate = [button for button in app.button if button.label == "Regenerate plan"]
+    assert len(regenerate) == 1
+    assert [m.value for m in app.markdown].count(f"#### {title}") == (2 if shape == "complementary" else 1)
+    captions = [caption.value for caption in app.caption]
+    if shape == "shared":
+        assert [rec.target_requirement_ids for rec in plan.recommendations] == [target_ids]
+        assert any(caption.startswith("Addresses 3 requirements") for caption in captions)
+    elif shape == "complementary":
+        alternatives = next(section for section in app.expander if section.label == "Alternative projects")
+        assert any("Compare inventory totals" in m.value for m in alternatives.markdown)
+        assert len(plan.recommendations) == 3
+        assert any("Addresses 2 requirements · SQL, Linux" in caption for caption in captions)
+        assert any("Addresses 1 requirement · Automated testing" in caption for caption in captions)
+    else:
+        assert [rec.target_requirement_ids for rec in plan.recommendations] == [("req-sql", "req-tests")]
+        assert [warning.value for warning in app.warning if warning.value.startswith("Still to address")] == [
+            "Still to address · Linux"]
+        assert not any("Unrelated exercise" in m.value for m in app.markdown)
+        assert not any("unknown" in caption.lower() for caption in captions)
+    assert next(metric.value for metric in app.metric if metric.label == "Resume match") == score
+    assert store.load_run(grade.run_id)[0] == grade
+    if has_failed_evidence:
+        session = store.improvement_for(grade.run_id)
+        assert not session.changes and all(g.state == GapState.BLOCKED and not g.checked for g in session.gaps)
+    else:
+        assert store.improvement_for(grade.run_id) is None
+    app.run(timeout=60)
+    assert not app.exception and len(requests) == 1
+    if shape == "shared":
+        regenerate[0].click().run(timeout=90)
+        assert not app.exception and len(requests) == 2
+        assert sum(button.label == "Regenerate plan" for button in app.button) == 1
+
+
+def test_all_met_has_no_planning_actions(store, monkeypatch):
+    settings = _settings(store, monkeypatch)
+    grade = _seed_live_grade_with_sql_gap(store, settings, all_met=True)
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=60)
+    assert not app.exception
+    assert any(message.value == "Your resume covers all scored requirements." for message in app.success)
+    assert not any(button.label in {"Generate my improvement plan", "Regenerate plan"} for button in app.button)
+    assert store.research_for(grade.run_id) is None
 
 
 def _all_live_runs(store):
