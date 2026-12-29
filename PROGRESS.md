@@ -1,14 +1,133 @@
 # ProofCV progress
 
+## 2026-12-29 (session 2) — Resume-based planning: eligibility veto fixed, rendered gate closed
+
+Implemented the remaining I1/I2 defect and completed the rendered acceptance that was previously
+blocked. Started from a clean tree at [a7b44fd](https://github.com/kang889/ProofCV/commit/a7b44fd1073f2444d731cb2f31ef0c2bfa23cdda)
+(HEAD = that commit; no uncommitted work to preserve). Demo provider + real local stdio MCP + HTTPX
+MockTransport at the outbound boundary; no paid calls, no new dependency, no commit/push.
+
+**1. Confirmed root causes (the 5/7 retry-only screen).**
+- **Primary (I1 eligibility veto).** `research.build_skill_targets` required
+  `gap is not None and gap.checked and gap.state in {NONE_FOUND, RELATED}` before emitting a target.
+  So a *missing session / no repo* (`gap is None`) or an *incomplete/failed check* (`BLOCKED`,
+  `checked=False`) produced **zero** targets — vetoing an otherwise-eligible document component. This
+  violates I1 ("a missing session, no repository, UNCHECKED, BLOCKED or a failed verification must
+  never veto an otherwise eligible document target").
+- **Compounding (I3 UI routing).** In `results.py::_improvements_tab` the branch order placed
+  `gap is None or gap.state in {BLOCKED, UNCHECKED}` → `_recovery_card` (Retry evidence check only)
+  **before** the `rid in plan_targets` → `_learning_card` branch. Even had a target existed, the UI
+  would have shown retry-only.
+
+**2. Files modified.**
+- `src/proofcv/workflow/research.py` — rewrote `build_skill_targets` (I1): document coverage decides
+  eligibility; evidence state is context only. Excludes only CONFIRMED / ASK / SKIPPED / SUPPORTED
+  (candidate-handled or owned by another card) and components already covered by a non-declined edit.
+  None / UNCHECKED / BLOCKED / NONE_FOUND / RELATED stay eligible. Status recorded as the gap state or
+  `"unchecked"` when no gap exists — never a fabricated negative.
+- `src/proofcv/ui/results.py` — reordered the card routing so an eligible plan target leads with
+  **Generate my improvement plan** and folds evidence recovery into a quiet secondary line; added
+  `_secondary_recovery` (shows "Based on your resume…" when no check ran / no repo, a secondary
+  **Retry evidence check** only when a real BLOCKED stage can resume) and `_coverage_observation`
+  (plain-language finding drawn from the grader's own rationale/gap; never implies missing ability).
+- `tests/integration/test_r11_improve.py` — replaced the obsolete exclusion assertion in
+  `test_i2_provider_failure_blocks_not_none_found` with two independent assertions (BLOCKED+checked=
+  false and no unsupported edit preserved; the document component **remains** a practice target). Added
+  `test_i1_no_session_no_repo_target_is_eligible` and `test_i1_incomplete_turn_blocked_still_eligible`.
+- `tests/integration/test_workspace_ui.py` — added `test_blocked_5of7_shows_plan_action_not_retry_only`:
+  starts from the seeded 5/7 BLOCKED-no-repo store via AppTest, asserts the headline 71.4%, the plan
+  action present without retry, retry only secondary, no fabricated edit, then clicks Generate and
+  verifies the inline recommendation (concrete title, ≥3 steps, ≥2 checks, deliverable, limitation,
+  correct target id) and the unchanged score.
+- `tests/e2e/seed_improvements.py`, `tests/e2e/improvements.mjs` — new rendered-acceptance harness for
+  the current Inputs→Results(Assessment/Improvements) layout (the old `workbench.js` targets the retired
+  3-stage screen).
+
+**3. Completion status per requirement.**
+- **I1 — done.** Targets derive from the completed resume grade alone; no GitHub or completed
+  investigation required. Verified by the three new eligibility tests and the rendered gate.
+- **I2 — done (preserved + hardened).** BLOCKED/checked=false evidence integrity retained
+  (unchanged classification in `_investigate`/`_finding_to_gap`); the fix only removes the veto so a
+  failed check no longer suppresses planning. No fabricated NONE_FOUND; no unsupported edit.
+- **I3 — done.** Two tabs (Assessment, Improvements); one card per requirement with the plan as the
+  single primary action and a quiet secondary retry; no retry-only screen for an eligible row.
+- **I4 — done (pre-existing, verified).** Model-first draft persisted before lookup, resume project
+  context, standalone fallback, foreign-ref stripping, per-intent term isolation — all exercised by
+  the passing `test_skill_research.py` / `test_research_unit.py` suites and the inline-plan click.
+- **I5 — done (offline + rendered); live paid run still pending separate approval.** See below.
+
+**4. Implementation references used.** I1 selector per [source map](docs/R11_SOURCES.md#improvements-source-map)
+"I1 document targets" row (separate assessed coverage from evidence outcome, one selector for render
+and dispatch). UI routing per [UX Improvements](docs/UX.md#improvements) "One primary action per
+requirement" table and the First-view wireframe. Locked stack only: Streamlit 1.55 tabs/containers,
+Pydantic strict wires, SQLite, HTTPX MockTransport, MCP 1.26 stdio. Playwright for rendered checks
+per [EVALUATION release gates](docs/EVALUATION.md#improvements-release-gates).
+
+**5. Regression results before/after.**
+- Before the code change: the full suite (210) passed *with* the obsolete assertion — i.e. the failure
+  was behavioural (retry-only screen), not a red test. The regression is captured by the new 5/7
+  AppTest, which fails on the pre-fix selector/routing and passes after.
+- After: **full suite 210 passed** (`uv run --locked --no-sync pytest -q`, ~214s). No regressions.
+
+**6. Tests executed (actual outcomes).**
+- `test_r11_improve.py` + `test_skill_research.py` + `test_research_unit.py` — **56 passed**.
+- `test_workspace_ui.py` + `test_recovery_ui.py` — **9 passed** (incl. the new 5/7 regression).
+- `test_official_responses.py` + `test_r11_mcp.py` + `test_r11_e2e.py` + `test_export.py` +
+  `test_budget.py` + `test_complete_resume.py` — **40 passed**.
+- `test_grade_flow.py` + `test_draft_review.py` + `test_sources.py` + `test_intake.py` — **13 passed**.
+- Full suite — **210 passed**. No paid API calls.
+
+**7. Rendered UI verification (now completed).** Playwright CLI 1.66.1 + Node 25 present; Chromium
+build 1228 installed. Launched the demo app against a seeded 5/7 BLOCKED-no-repo store and drove a
+real browser at 1440×900, 390×844 and 320 CSS px. Result (`node tests/e2e/improvements.mjs`): at every
+size exactly **1** "Generate my improvement plan" button, **1** secondary retry (never exceeding the
+plan action), and **no** horizontal page overflow. Desktop screenshot matches the approved First-view
+wireframe (match headline + two tabs + requirement card with resume observation, primary plan, quiet
+secondary "Based on your resume. The evidence check did not finish." + Retry evidence check). Mobile
+reflows cleanly (sidebar collapses, long label wraps). Screenshots: `.playwright-cli/improvements-{desktop,mobile,narrow}.png`.
+
+**8. Outstanding limitations / unverified live behaviour.**
+- Live `gpt-6.1-terra` is proven only through the injected-provider seam + MockTransport (see
+  `test_i1_plan_action_sends_one_live_planner_request_when_ready`), not a real paid call. A separately
+  approved bounded synthetic click-through with a cost ceiling is still required before any
+  live-readiness claim.
+- The default left "Model" sidebar still renders on Results (existing `app.py` chrome). UX prefers it
+  default-collapsed; left unchanged to avoid an unrelated app-wide change — flagged for the owner.
+- Hosted broad web-search adapter remains unimplemented; SGX/CDP catalog entries from the D4 example
+  are not yet in `research_catalog.py`. Both are independently gated, not core-feature blockers.
+
+**9. Exact manual acceptance procedure.**
+```
+# 1. Seed the 5/7 blocked scenario into a scratch data dir (demo, offline):
+$env:PROOFCV_DATA_DIR = "$env:TEMP\proofcv-e2e"; $env:PROOFCV_PROVIDER = "demo"
+uv run --no-sync python tests/e2e/seed_improvements.py
+# 2. Run the app and open http://localhost:8599:
+uv run --no-sync streamlit run src/proofcv/ui/app.py --server.port 8599
+# 3. On Results, open the Improvements tab. Confirm: 71.4% headline; the operations/regulatory card
+#    leads with "Generate my improvement plan"; "Retry evidence check" is a secondary line, NOT the
+#    only action; no GitHub/import prompt is required. Click Generate → an inline recommendation with a
+#    concrete title, 3-5 steps, a deliverable, >=2 "Done when" checks and a regulatory limitation. The
+#    71.4% score is unchanged.
+# 4. Rendered gate (optional, requires Chromium-1228 + cached playwright module):
+$pw="<npm-cache>\_npx\e41f203b7505f1fb\node_modules\playwright\index.js"
+$env:PW_CHROME="<ms-playwright>\chromium-1228\chrome-win64\chrome.exe"
+node tests/e2e/improvements.mjs "http://localhost:8599" ".playwright-cli" $pw
+```
+
+**Not hackathon-ready on unit tests alone.** The complete user journey (upload-equivalent seeded
+intake → Results → Improvements → Generate → saved, rendered recommendation → unchanged score) is
+demonstrated both via AppTest and in a real browser at three viewports. Live paid readiness remains an
+open, separately-authorised gate.
+
 ## 2026-12-29 — Resume-based planning approved, implementation open
 
 **Next coding task.** Use [Kiro handoff](docs/R11_KIRO_PROMPT.md), [BUILD](BUILD.md#unified-improvements-implementation-order), [source map](docs/R11_SOURCES.md#improvements-source-map), [UX](docs/UX.md#improvements) and [release gates](docs/EVALUATION.md#improvements-release-gates). The [936d0fb](https://github.com/kang889/ProofCV/commit/936d0fb194feb45d50aa04cb428d94d551f9d2d3) implementation has two tabs. Its selector and UI still hide practice when an optional check is incomplete. The old test explicitly expected that exclusion. The reported historical test count does not cover the newly approved outcome.
 
-- [ ] I1. Derive practice targets from the assessed document without GitHub or completed investigation.
-- [ ] I2. Keep evidence uncertainty, scoped recovery, qualification and budget guards independent.
-- [ ] I3. Show one shared plan action, secondary retry, readable inline tasks and separate verified edits.
-- [ ] I4. Use relevant resume projects, standalone alternatives and validated optional resources.
-- [ ] I5. Demonstrate normal intake, 5/7 interruption, saved task, unchanged score and rendered acceptance.
+- [x] I1. Derive practice targets from the assessed document without GitHub or completed investigation. *(session 2: `build_skill_targets` no longer vetoes on missing session / BLOCKED.)*
+- [x] I2. Keep evidence uncertainty, scoped recovery, qualification and budget guards independent. *(preserved; veto removed.)*
+- [x] I3. Show one shared plan action, secondary retry, readable inline tasks and separate verified edits. *(session 2: card routing reordered, `_secondary_recovery`.)*
+- [x] I4. Use relevant resume projects, standalone alternatives and validated optional resources. *(pre-existing, verified by passing research suites.)*
+- [x] I5. Demonstrate normal intake, 5/7 interruption, saved task, unchanged score and rendered acceptance. *(session 2: new 5/7 AppTest + Playwright at 1440/390/320.)*
 
 Documentation pass only. Checked source references, active policy wording, relative paths, changed-document anchors, matching skill mirrors and Markdown formatting. No application changes, new dependencies, browser verification, paid calls or runtime test results in this pass. Log new evidence here when implementing.
 

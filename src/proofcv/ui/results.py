@@ -412,12 +412,16 @@ def _improvements_tab(store, settings, run, result):
                 _edit_card(store, settings, session, change, labels)
             elif gap is not None and gap.state == GapState.ASK and gap.question:
                 _question_card(store, settings, session, gap)
-            elif gap is None or gap.state in {GapState.BLOCKED, GapState.UNCHECKED}:
-                _recovery_card(store, settings, session, rid, gap)
-            elif gap.state == GapState.SKIPPED:
+            elif gap is not None and gap.state == GapState.SKIPPED and rid not in plan_targets:
                 st.caption("You skipped this one. It stays skipped unless you re-run from Edit inputs.")
             elif rid in plan_targets:
+                # I3/UX: an eligible document target leads with the plan. A genuinely failed or
+                # incomplete evidence stage is offered once, quietly, as a secondary retry — never
+                # a retry-only screen. "Based on your resume" is used when no check ran / no repo.
                 _learning_card(store, settings, run, rid, labels, plan)
+                _secondary_recovery(store, settings, session, rid, gap)
+            elif gap is None or gap.state in {GapState.BLOCKED, GapState.UNCHECKED}:
+                _recovery_card(store, settings, session, rid, gap)
             else:
                 st.caption("Checked. No verified resume change was found for this requirement.")
 
@@ -501,7 +505,9 @@ def _edit_card(store, settings, session, change, labels):
 
 
 def _learning_card(store, settings, run, rid, labels, plan):
-    st.caption("The sources we checked don't show this. Build evidence with a short practice activity.")
+    # UX: lead with what the resume demonstrates and the uncovered component (never "you lack this"),
+    # then one obvious primary action. The evidence recovery line is added separately as secondary.
+    st.caption(_coverage_observation(run, rid))
     if plan is not None and plan.plan_status == "ready_model" and plan.recommendations:
         _plan_for_requirement(store, settings, run, plan, rid, labels)
         return
@@ -521,6 +527,41 @@ def _learning_card(store, settings, run, rid, labels, plan):
         return
     if st.button("Generate my improvement plan", key=f"plan-gen-{rid}", type="primary"):
         _generate_plan(store, settings, run)
+
+
+def _coverage_observation(run, rid):
+    # A plain-language line about what the resume demonstrates and the uncovered component, drawn
+    # from the grader's own rationale/gap for this requirement. Never implies the person lacks ability.
+    match = next((m for m in run.matches if m.requirement_id == rid), None)
+    if match is not None and match.gap:
+        base = match.rationale.strip() if match.rationale else ""
+        return (f"{base} {match.gap}".strip() if base else match.gap)
+    if match is not None and match.rationale:
+        return match.rationale.strip()
+    return "This part of the requirement isn't shown yet. Build evidence with a short practice activity."
+
+
+def _secondary_recovery(store, settings, session, rid, gap):
+    # UX secondary line beside an eligible plan action. "Based on your resume" when no check ran /
+    # no repo was imported; a quiet retry only when a real stage actually failed and can resume.
+    from proofcv.schemas import GapState
+    if session is None or gap is None:
+        st.caption("Based on your resume. We couldn't check additional evidence.")
+        return
+    if gap.state == GapState.BLOCKED:
+        reason = gap.reason or "The evidence check didn't finish."
+        cols = st.columns([3, 1], vertical_alignment="center")
+        cols[0].caption(f"Based on your resume. {reason}")
+        problem = _improve_problem(store, settings, session)
+        if problem:
+            cols[1].caption("Model unavailable")
+        elif cols[1].button("Retry evidence check", key=f"imp-retry2-{rid}"):
+            _run_investigation(store, settings, session, retry_ids=(rid,))
+        return
+    if gap.state == GapState.RELATED:
+        st.caption("Partial coverage found. Some related evidence transfers; the rest needs practice.")
+        return
+    st.caption("Based on your resume. We couldn't check additional evidence.")
 
 
 def _plan_for_requirement(store, settings, run, plan, rid, labels):

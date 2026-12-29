@@ -88,9 +88,11 @@ class SkillTarget:
 
 
 def build_skill_targets(store, original_grade_id: str) -> tuple[SkillTarget, ...]:
-    # Input: original grade id | Action: locally determine eligible skill gaps (missing/partial/
-    # unclear qualifications with a completed candidate investigation and no supported edit yet),
-    # required-before-preferred, in posting order | Output: <=3 targets. No hard eligibility/preference.
+    # Input: original grade id | Action: I1 — derive eligible practice targets from the COMPLETED
+    # resume grade alone. A scored, non-pending, not-directly-met qualification with no verified/
+    # pending edit is eligible. Evidence context (missing session, no repo, UNCHECKED, BLOCKED, a
+    # failed/incomplete check or a legacy unchecked negative) NEVER vetoes a document target — it is
+    # only recorded as status. Required before preferred, posting order | Output: <=3 targets.
     saved = store.load_run(original_grade_id)
     if saved is None or not grade_complete(saved[0]):
         return ()
@@ -105,18 +107,28 @@ def build_skill_targets(store, original_grade_id: str) -> tuple[SkillTarget, ...
                  if c.choice.value != "declined" for rid in c.requirement_ids}
     targets = []
     for row in result.rows:
+        # row.scored already excludes behavioral, preference and eligibility (hard credential) rows.
         if not row.scored or row.pending or _is_direct(grade, row.requirement_id):
             continue
         rid = row.requirement_id
         if rid in supported:
-            continue  # a verified/pending edit exists; don't prescribe duplicate learning
+            continue  # a verified/pending edit covers this component; no duplicate practice
         gap = gap_state.get(rid)
-        # I2: only a COMPLETED candidate investigation (checked=True) with a valid negative/related
-        # verdict is a learning target. BLOCKED/UNCHECKED/ASK/SKIPPED/pending and unchecked legacy
-        # negatives are NOT skill gaps — they show recovery/questions, never "you lack this".
-        if gap is not None and gap.checked and gap.state in {GapState.NONE_FOUND, GapState.RELATED}:
-            priority = _priority(grade, rid)
-            targets.append(SkillTarget(rid, row.label, priority, gap.state.value))
+        # I1/I2: the document coverage (uncovered scored qualification) decides eligibility. The
+        # evidence outcome only adds CONTEXT — it must never veto. Exclude only states the candidate
+        # has already handled or that have active recovery/clarification of their own card:
+        #   - CONFIRMED  : a declaration exists; propose_change handles it, not practice.
+        #   - ASK        : an open clarification question owns this card (practice stays secondary).
+        #   - SKIPPED    : the candidate explicitly skipped this component.
+        #   - SUPPORTED  : attributable evidence found; an edit (not practice) follows.
+        # Everything else — None (no session/no repo/no check), UNCHECKED, BLOCKED (failed/incomplete),
+        # NONE_FOUND, RELATED — leaves the document target ELIGIBLE for a resume-based plan.
+        if gap is not None and gap.state in {GapState.CONFIRMED, GapState.ASK, GapState.SKIPPED,
+                                             GapState.SUPPORTED}:
+            continue
+        priority = _priority(grade, rid)
+        status = gap.state.value if gap is not None else "unchecked"
+        targets.append(SkillTarget(rid, row.label, priority, status))
     required = [t for t in targets if t.priority == "required"]
     preferred = [t for t in targets if t.priority != "required"]
     return tuple((required + preferred)[:MAX_TARGETS])

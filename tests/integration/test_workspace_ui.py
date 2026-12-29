@@ -311,6 +311,87 @@ def test_i1_expired_qualification_sends_no_live_request(store, monkeypatch):
     assert not requests, "an expired qualification must not send any live request"
 
 
+def _seed_blocked_5of7(store, settings):
+    # The reported screenshot: 5/7 (71.4%), three requirements met, one uncovered operations/
+    # regulatory requirement, NO GitHub repository and an incomplete (BLOCKED) evidence check.
+    from proofcv.workflow.provider import Provider
+    identity = Provider(settings).identity
+    resume, original = add_document(store, "resume.txt",
+        b"Built a trading simulator in Python that records simulated fills.", SourceType.RESUME)
+    job, _ = add_document(store, "job.txt",
+        b"Requirements\nRequired: Python\nRequired: SQL\nRequired: Testing\n"
+        b"Required: Operational best practices and regulatory requirements", SourceType.JOB)
+    def req(rid, label, cat=Category.REQUIRED):
+        return Requirement(requirement_id=rid, excerpt=f"{cat.value}: {label}", label=label,
+                           category=cat, assessment_type="qualification")
+    # 5/7: Python(2)+SQL(2)+Testing preferred(1) met = 5 earned; +Operations required(2) uncovered = 7 max.
+    reqs = (req("req-py", "Python"), req("req-sql", "SQL"),
+            req("req-test", "Testing", Category.PREFERRED),
+            req("req-ops", "Operational best practices and regulatory requirements"))
+    met = lambda rid: Match(requirement_id=rid, status=Status.DIRECT, rationale="Shown.",
+                            ownership=Ownership.SELF_REPORTED)
+    matches = (met("req-py"), met("req-sql"), met("req-test"),
+               Match(requirement_id="req-ops", status=Status.NOT_FOUND,
+                     rationale="Your resume describes a trading simulator.",
+                     gap="It doesn't show how you reconcile trades or apply regulatory requirements."))
+    grade = Run(profile_version=digest("p"), job_version=digest("j"), model=identity, mode="grade",
+                prompt_version="r11", score_policy="resume-evidence-v2", requirements=reqs,
+                matches=matches, status="investigated")
+    store.save_run(grade, job="posting", sources=(resume.source_id, job.source_id))
+    # A legacy BLOCKED gap with zero imports — exactly the retry-only screenshot state.
+    session = ImprovementSession(
+        original_grade_id=grade.run_id, evidence_run_id=grade.run_id, rubric_hash="r",
+        original_hash=digest(original), manifest_hash="", model=identity,
+        gaps=(GapDecision(requirement_id="req-ops", state=GapState.BLOCKED, checked=False,
+                          reason="The evidence check did not finish."),))
+    store.create_improvement(session)
+    from proofcv.ingest.intake import attach, from_source, load_intake
+    store.save_intake(attach(load_intake(store), from_source(resume, original, "file")).model_copy(
+        update={"run_id": grade.run_id}))
+    return grade
+
+
+def test_blocked_5of7_shows_plan_action_not_retry_only(store, monkeypatch):
+    # BLOCKING REGRESSION (EVALUATION §Improvements): reproduce the 5/7 retry-only screen and prove
+    # the eligible document target now leads with Generate my improvement plan, WITHOUT retrying or
+    # adding GitHub. Retry evidence check is present only as a secondary action. Evidence stays
+    # BLOCKED/checked=false and no unsupported edit is created.
+    from proofcv import config
+    from proofcv.workflow import research
+    from streamlit.testing.v1 import AppTest
+    settings = _settings(store, monkeypatch)
+    grade = _seed_blocked_5of7(store, settings)
+    # The BLOCKED/checked=false evidence integrity is preserved and the component is still eligible.
+    gap = store.improvement_for(grade.run_id).gaps[0]
+    assert gap.state == GapState.BLOCKED and gap.checked is False
+    assert "req-ops" in {t.requirement_id for t in research.build_skill_targets(store, grade.run_id)}
+
+    app = AppTest.from_file("src/proofcv/ui/app.py").run(timeout=60)
+    assert app.session_state["stage"] == "Results"
+    # The headline is 5/7 (71.4%): four required rows, three met, one uncovered.
+    assert any("71.4" in str(getattr(m, "value", "")) for m in app.metric)
+    # The primary plan action is present without any prior retry or GitHub import.
+    plan_buttons = [b for b in app.button if b.label == "Generate my improvement plan"]
+    assert plan_buttons, "an eligible document target must show the plan action immediately"
+    # Retry is secondary, never the only action.
+    retry_buttons = [b for b in app.button if "Retry evidence check" in getattr(b, "label", "")]
+    assert len(plan_buttons) >= len(retry_buttons)
+    # No unsupported edit was fabricated from the blocked check.
+    assert not store.improvement_for(grade.run_id).changes
+
+    # Click the plan action once (demo provider) and confirm the recommendation renders inline with
+    # the required fields: a concrete title, steps, deliverable, two checks and a limitation.
+    app = plan_buttons[0].click().run(timeout=90)
+    assert not app.exception
+    plan = store.research_for(grade.run_id)
+    assert plan is not None and plan.plan_status == "ready_model" and plan.recommendations
+    rec = plan.recommendations[0]
+    assert len(rec.tasks) >= 3 and len(rec.acceptance_checks) >= 2 and rec.artifact and rec.limitation
+    assert "req-ops" in rec.target_requirement_ids
+    # The score is never touched by planning.
+    assert store.load_run(grade.run_id)[0].matches == grade.matches
+
+
 def _all_live_runs(store):
     from proofcv.schemas import Run as _Run
     with store.connect(readonly=True) as db:

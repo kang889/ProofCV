@@ -587,8 +587,9 @@ def test_add_repositories_imports_valid_repo_with_mock(tmp_path):
 # --- I2 regression: a failed/incomplete check is never negative evidence --------------------------
 
 def test_i2_provider_failure_blocks_not_none_found(tmp_path, monkeypatch):
-    # A provider failure during investigation becomes BLOCKED (checked=False), never NONE_FOUND, and
-    # a BLOCKED gap is never a learning target.
+    # A provider failure during investigation becomes BLOCKED (checked=False), never NONE_FOUND.
+    # I1/I2 (corrected): a BLOCKED check keeps uncertainty and blocks unsupported edits, but it must
+    # NOT veto an otherwise-eligible resume-based practice target.
     from proofcv.workflow import improve, research
     store, settings, grade = _graded(tmp_path)
     session = improve.start_session(store, settings, grade.run_id)
@@ -602,9 +603,51 @@ def test_i2_provider_failure_blocks_not_none_found(tmp_path, monkeypatch):
     monkeypatch.setattr(improve, "_investigate", boom)
     session = asyncio.run(improve.investigate_gap(store, settings, session, sql.requirement_id))
     gap = next(g for g in session.gaps if g.requirement_id == sql.requirement_id)
+    # Evidence integrity preserved: BLOCKED, unchecked, no invented negative, no unsupported edit.
     assert gap.state == GapState.BLOCKED and gap.checked is False
-    # A BLOCKED gap is NOT a confirmed skill gap, so no learning target is produced.
-    assert sql.requirement_id not in {t.requirement_id for t in research.build_skill_targets(store, grade.run_id)}
+    assert not any(sql.requirement_id in c.requirement_ids for c in session.changes)
+    # Document eligibility preserved: the uncovered scored component is STILL a practice target.
+    target_ids = {t.requirement_id for t in research.build_skill_targets(store, grade.run_id)}
+    assert sql.requirement_id in target_ids
+
+
+def test_i1_no_session_no_repo_target_is_eligible(tmp_path):
+    # I1 core regression: with NO improvement session at all (no evidence check ever ran, no repo),
+    # an uncovered scored qualification is immediately a resume-based practice target.
+    from proofcv.workflow import improve, research
+    store, settings, grade = _graded(tmp_path)
+    assert store.improvement_for(grade.run_id) is None  # no session seeded
+    sql_req = next(r for r in grade.requirements if r.label == "SQL")
+    targets = research.build_skill_targets(store, grade.run_id)
+    target_ids = {t.requirement_id for t in targets}
+    assert sql_req.requirement_id in target_ids
+    # Python is met directly, so it is NOT a practice target.
+    python_req = next(r for r in grade.requirements if r.label == "Python")
+    assert python_req.requirement_id not in target_ids
+    # Status is recorded as "unchecked" context — never a fabricated negative.
+    assert next(t for t in targets if t.requirement_id == sql_req.requirement_id).status == "unchecked"
+
+
+def test_i1_incomplete_turn_blocked_still_eligible(tmp_path, monkeypatch):
+    # I2: an investigation turn that fails to reach a terminal finish_assessment is BLOCKED
+    # (recoverable) — and the eligible document target remains available for planning.
+    from proofcv.workflow import improve, research
+    from proofcv.schemas import GapState
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    sql = next(g for g in session.gaps if store.load_run(session.evidence_run_id)[0]
+               .requirements[[r.requirement_id for r in grade.requirements].index(g.requirement_id)].label == "SQL")
+
+    async def interrupted(*a, **k):
+        # Mimic a genuine interrupted turn: BLOCKED, checked=False, no finding.
+        from proofcv.schemas import GapDecision
+        return GapDecision(requirement_id=sql.requirement_id, state=GapState.BLOCKED, checked=False,
+                           reason="The evidence check did not finish. Retry it.")
+    monkeypatch.setattr(improve, "_investigate", interrupted)
+    session = asyncio.run(improve.investigate_gap(store, settings, session, sql.requirement_id))
+    gap = next(g for g in session.gaps if g.requirement_id == sql.requirement_id)
+    assert gap.state == GapState.BLOCKED and gap.checked is False
+    assert sql.requirement_id in {t.requirement_id for t in research.build_skill_targets(store, grade.run_id)}
 
 
 def test_i2_finding_without_completed_search_is_blocked(tmp_path):
