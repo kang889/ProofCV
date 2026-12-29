@@ -241,7 +241,8 @@ def next_gap(session: ImprovementSession) -> GapDecision | None:
     return next((g for g in session.gaps if g.state == GapState.UNCHECKED), None)
 
 
-async def investigate_gap(store, settings, session: ImprovementSession, requirement_id: str) -> ImprovementSession:
+async def investigate_gap(store, settings, session: ImprovementSession, requirement_id: str,
+                          *, qualification=None) -> ImprovementSession:
     # Input: session + the requirement to investigate | Action: genuine model-directed investigation
     # over the real scoped improve-mode MCP transport, classify the outcome, record a GapDecision |
     # Output: updated session.
@@ -253,7 +254,9 @@ async def investigate_gap(store, settings, session: ImprovementSession, requirem
     if requirement is None:
         raise WorkflowError("That requirement is not part of this assessment.")
     snapshot = resume_snapshot(store, next(iter(authorized_ids(store, session.original_grade_id, SourceType.RESUME))))
-    provider = provider_for(settings, snapshot)
+    # I1: carry the live-model qualification into the downstream provider so a Ready session does not
+    # fail require_ready on the investigation path.
+    provider = provider_for(settings, snapshot, qualification)
     if provider.identity != session.model:
         raise WorkflowError("The configured model changed. Start a new improvement session.")
     decision = await _investigate(store, settings, session, evidence_run, requirement, provider)
@@ -276,6 +279,8 @@ async def _investigate(store, settings, session, evidence_run, requirement, prov
     )
     group = (requirement,)
     demo = provider.settings.provider == "demo"
+    completed = False          # I2: True only when the model returned a terminal finish_assessment
+    model_failed = False       # I2: True on a provider/transport failure (never "no evidence")
     try:
         async with mcp_client.connect(store, evidence_run.run_id, improve=True) as (mcp, schemas):
             allowed = {s["function"]["name"] for s in schemas}
@@ -296,19 +301,25 @@ async def _investigate(store, settings, session, evidence_run, requirement, prov
                     provider.attach_budget(store, evidence_run.run_id, "investigation")
                     tools = [targeted_schema(t, group) for t in schemas]
                     tools.append(finish_schema())
+                    # I2: a provider/transport failure is a BLOCKED outcome, not "no evidence".
+                    from proofcv.workflow.provider import ProviderError
                     try:
                         reply = await provider.turn(tools, state["messages"])
-                    except Exception:
+                    except (ProviderError, OSError, TimeoutError, ValueError, TypeError):
+                        model_failed = True
                         break
                 calls = reply.tool_calls or []
                 if not calls:
+                    # No tool call and no finish on the model's turn: an inconclusive, incomplete turn.
                     break
                 action = calls[0]
                 name, args = action.get("name"), dict(action.get("args") or {})
                 if name == "finish_assessment":
                     raw_findings = _demo_or_native_findings(args, requirement)
+                    completed = True
                     break
                 if name not in allowed:
+                    # A malformed/unknown tool call is not a completed search.
                     break
                 args.pop("requirement_ids", None)
                 try:
@@ -330,11 +341,22 @@ async def _investigate(store, settings, session, evidence_run, requirement, prov
         return GapDecision(requirement_id=requirement.requirement_id, state=GapState.BLOCKED,
                            reason="The evidence service was unavailable.", checked=False,
                            revision=session.revision + 1)
+    # I2: a provider failure or an investigation that never reached a terminal finish_assessment is
+    # BLOCKED (recoverable), never NONE_FOUND. A failed check must not read as missing experience.
+    if model_failed:
+        return GapDecision(requirement_id=requirement.requirement_id, state=GapState.BLOCKED,
+                           reason="The model could not complete this evidence check.", checked=False,
+                           revision=session.revision + 1)
+    if not completed:
+        return GapDecision(requirement_id=requirement.requirement_id, state=GapState.BLOCKED,
+                           reason="The evidence check did not finish. Retry it.", checked=False,
+                           revision=session.revision + 1)
     # Validate the model's Finding against the observed span IDs (no model-invented IDs).
     scope = {"seen": seen[requirement.requirement_id], "queries": queries[requirement.requirement_id]}
     accepted = validate_assessment(store, evidence_run, scope, requirement,
                                    raw_findings or {"findings": {}}, incomplete=False)
-    decision = _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any)
+    decision = _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any,
+                               completed=completed)
     # Demo attribution: a signed-commit ownership span plus its changed implementation file together
     # establish authorship. demo_turn cites only one; pair them so validate_assessment accepts the
     # genuine GitHub-attributed contribution (never a bare account or signature alone).
@@ -399,7 +421,8 @@ def _demo_or_native_findings(args, requirement):
     return {"findings": args}
 
 
-def _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any) -> GapDecision:
+def _finding_to_gap(store, evidence_run, session, requirement, accepted, observed_any,
+                    *, completed=True) -> GapDecision:
     from proofcv.workflow.investigate import alternatives as alts
     rev = session.revision + 1
     rid = requirement.requirement_id
@@ -408,7 +431,12 @@ def _finding_to_gap(store, evidence_run, session, requirement, accepted, observe
     best = max(findings, key=lambda f: {Status.DIRECT: 3, Status.TRANSFERABLE: 2,
                                         Status.UNKNOWN: 1, Status.NOT_FOUND: 0}[f.status], default=None)
     if best is None:
-        return GapDecision(requirement_id=rid, state=GapState.NONE_FOUND, checked=observed_any,
+        # I2: no valid finding and an incomplete/unsearched check is BLOCKED (recoverable), never a
+        # confirmed NONE_FOUND. Only a completed terminal search may conclude "not evidenced".
+        if not completed:
+            return GapDecision(requirement_id=rid, state=GapState.BLOCKED, checked=False,
+                               reason="The evidence check did not complete. Retry it.", revision=rev)
+        return GapDecision(requirement_id=rid, state=GapState.NONE_FOUND, checked=True,
                            reason="Not shown in the sources checked.", next_action=practice_task(requirement),
                            revision=rev)
     refs = tuple(dict.fromkeys(best.span_ids))[:8]
@@ -422,10 +450,18 @@ def _finding_to_gap(store, evidence_run, session, requirement, accepted, observe
                            question=f"Which part of “{requirement.label}” did you personally build or test?",
                            revision=rev)
     if best.status == Status.TRANSFERABLE and refs:
-        return GapDecision(requirement_id=rid, state=GapState.RELATED, refs=refs, checked=observed_any,
+        # RELATED requires actual observed support AND a completed check (I2); otherwise it is BLOCKED.
+        if not completed:
+            return GapDecision(requirement_id=rid, state=GapState.BLOCKED, checked=False,
+                               reason="The evidence check did not complete. Retry it.", revision=rev)
+        return GapDecision(requirement_id=rid, state=GapState.RELATED, refs=refs, checked=True,
                            reason="Only related evidence was found. It does not fully demonstrate this requirement.",
                            next_action=practice_task(requirement), revision=rev)
-    return GapDecision(requirement_id=rid, state=GapState.NONE_FOUND, checked=observed_any,
+    # A UNKNOWN/ambiguous terminal verdict without usable support: incomplete => BLOCKED, else NONE_FOUND.
+    if not completed:
+        return GapDecision(requirement_id=rid, state=GapState.BLOCKED, checked=False,
+                           reason="The evidence check did not complete. Retry it.", revision=rev)
+    return GapDecision(requirement_id=rid, state=GapState.NONE_FOUND, checked=True,
                        reason="Not shown in the sources checked.", next_action=practice_task(requirement),
                        revision=rev)
 
@@ -457,7 +493,8 @@ def skip_gap(store, session: ImprovementSession, requirement_id: str) -> Improve
 
 # ------------------------------------------------------------------- P4: draft + verify a change
 
-async def propose_change(store, settings, session: ImprovementSession, requirement_id: str) -> ImprovementSession:
+async def propose_change(store, settings, session: ImprovementSession, requirement_id: str,
+                         *, qualification=None) -> ImprovementSession:
     # Input: a SUPPORTED/CONFIRMED gap | Action: draft one minimal cited resume line from the exact
     # cited evidence, independently verify it, keep it only if supported | Output: updated session.
     gap = next((g for g in session.gaps if g.requirement_id == requirement_id), None)
@@ -465,8 +502,9 @@ async def propose_change(store, settings, session: ImprovementSession, requireme
         raise WorkflowError("Investigate and support this gap before proposing a change.")
     evidence_run = store.load_run(session.evidence_run_id)[0]
     requirement = next(r for r in evidence_run.requirements if r.requirement_id == requirement_id)
+    # I1: the verifier runs a live model turn — carry the qualification so verification is not blocked.
     provider = provider_for(settings, resume_snapshot(
-        store, next(iter(authorized_ids(store, session.original_grade_id, SourceType.RESUME)))))
+        store, next(iter(authorized_ids(store, session.original_grade_id, SourceType.RESUME)))), qualification)
     spans = [read_span(store, evidence_run.run_id, ref, exact=True) for ref in gap.refs]
     spans = [s for s in spans if s is not None]
     if not spans:
@@ -523,20 +561,26 @@ class InvestigationReport:
     steps: tuple[str, ...]     # short human-readable trace of what the agent did
 
 
-async def run_investigation(store, settings, session: ImprovementSession) -> tuple[ImprovementSession, InvestigationReport]:
-    # Input: an active improvement session | Action: autonomously investigate every pending gap over
-    # real MCP, then draft+verify a supported change for each attributable finding; pause (ASK) only
-    # when a personal contribution is ambiguous | Output: the updated session + a readable report.
-    # Reuses investigate_gap and propose_change internally — no new agent logic, one coordinated loop.
+async def run_investigation(store, settings, session: ImprovementSession, *, qualification=None,
+                            retry_ids: tuple[str, ...] | None = None) -> tuple[ImprovementSession, InvestigationReport]:
+    # Input: an active improvement session (+ optional targeted retry IDs) | Action: autonomously
+    # investigate pending gaps over real MCP, then draft+verify a supported change for each
+    # attributable finding; pause (ASK) only when a personal contribution is ambiguous | Output:
+    # the updated session + a readable report. Reuses investigate_gap/propose_change internally.
     steps: list[str] = []
     investigated = suggested = questions = none_found = 0
     labels = _labels(store, session)
+    # I2 targeted retry: reset ONLY the eligible failed IDs (BLOCKED, or legacy unchecked-negative)
+    # back to UNCHECKED under the expected revision, preserving good findings, answers, skips and edits.
+    if retry_ids:
+        session = _reopen_for_retry(store, session, retry_ids)
     # First, draft verified changes for any gap already CONFIRMED (e.g. a declaration added earlier)
     # that does not yet have a suggestion — so a pre-confirmed gap is not stranded.
     for gap in list(session.gaps):
         if gap.state == GapState.CONFIRMED and not any(
                 gap.requirement_id in c.requirement_ids for c in session.changes):
-            session = await propose_change(store, settings, session, gap.requirement_id)
+            session = await propose_change(store, settings, session, gap.requirement_id,
+                                           qualification=qualification)
             if any(gap.requirement_id in c.requirement_ids for c in session.changes):
                 suggested += 1
                 steps.append(f"Drafted a verified suggestion for “{labels.get(gap.requirement_id, gap.requirement_id)}” "
@@ -544,12 +588,13 @@ async def run_investigation(store, settings, session: ImprovementSession) -> tup
     # Investigate the pending gaps (required-first order is already baked into session.gaps).
     todo = [g.requirement_id for g in session.gaps if g.state == GapState.UNCHECKED][:MAX_GAPS_PER_RUN]
     for requirement_id in todo:
-        session = await investigate_gap(store, settings, session, requirement_id)
+        session = await investigate_gap(store, settings, session, requirement_id, qualification=qualification)
         investigated += 1
         gap = next(g for g in session.gaps if g.requirement_id == requirement_id)
         label = labels.get(requirement_id, requirement_id)
         if gap.state in {GapState.SUPPORTED, GapState.CONFIRMED}:
-            session = await propose_change(store, settings, session, requirement_id)
+            session = await propose_change(store, settings, session, requirement_id,
+                                           qualification=qualification)
             # propose_change demotes to RELATED if the draft fails verification.
             now = next(g for g in session.gaps if g.requirement_id == requirement_id)
             if any(requirement_id in c.requirement_ids for c in session.changes):
@@ -576,8 +621,21 @@ async def run_investigation(store, settings, session: ImprovementSession) -> tup
                                         tuple(steps))
 
 
+def _reopen_for_retry(store, session: ImprovementSession, retry_ids) -> ImprovementSession:
+    # I2: reset only eligible failed gaps (BLOCKED) to UNCHECKED for a targeted retry, under the
+    # expected revision. Never reopens SKIPPED, SUPPORTED/CONFIRMED or answered gaps.
+    eligible = {GapState.BLOCKED}
+    ids = set(retry_ids)
+    gaps = tuple(GapDecision(requirement_id=g.requirement_id) if (g.requirement_id in ids and g.state in eligible)
+                 else g for g in session.gaps)
+    if gaps == session.gaps:
+        return session
+    return _bump(store, session, gaps=gaps)
+
+
 async def auto_investigate(store, settings, original_grade_id: str, repos_text: str = "",
-                           account: str = "", transport=None) -> tuple[ImprovementSession | None, "InvestigationReport | None"]:
+                           account: str = "", transport=None, *, qualification=None
+                           ) -> tuple[ImprovementSession | None, "InvestigationReport | None"]:
     # D1: one coordinated event after a completed grade — start/reuse the isolated session, import
     # only the explicitly selected public repos, then run the bounded investigation automatically.
     # Input: completed original grade id + optional repo field | Action: session + import + investigate
@@ -593,16 +651,16 @@ async def auto_investigate(store, settings, original_grade_id: str, repos_text: 
     if not any(g.state == GapState.UNCHECKED for g in session.gaps) and not any(
             g.state == GapState.CONFIRMED for g in session.gaps):
         return session, InvestigationReport(0, 0, 0, 0, 0, ("All scored requirements are already met.",))
-    return await run_investigation(store, settings, session)
+    return await run_investigation(store, settings, session, qualification=qualification)
 
 
 async def answer_and_continue(store, settings, session: ImprovementSession, requirement_id: str,
-                              answer: str) -> ImprovementSession:
+                              answer: str, *, qualification=None) -> ImprovementSession:
     # Clarification resume: record the declaration, then immediately draft+verify a change for it.
     session = add_confirmation(store, session, requirement_id, answer)
     gap = next(g for g in session.gaps if g.requirement_id == requirement_id)
     if gap.state == GapState.CONFIRMED:
-        session = await propose_change(store, settings, session, requirement_id)
+        session = await propose_change(store, settings, session, requirement_id, qualification=qualification)
     return session
 
 
@@ -723,7 +781,8 @@ class Comparison:
     revised_points: float = 0.0
 
 
-async def export_and_regrade(store, settings, session: ImprovementSession) -> tuple[ImprovementSession, bytes, Comparison]:
+async def export_and_regrade(store, settings, session: ImprovementSession, *,
+                             qualification=None) -> tuple[ImprovementSession, bytes, Comparison]:
     # P5: render the approved preview to DOCX, check the bytes, ingest them as a new resume source,
     # run a fresh grade against the FROZEN rubric, and compare. The original score is never touched.
     from proofcv.export.docx import render
@@ -745,7 +804,9 @@ async def export_and_regrade(store, settings, session: ImprovementSession) -> tu
     job_id = next(iter(authorized_ids(store, session.original_grade_id, SourceType.JOB)))
     saved_job = store.load_run(session.original_grade_id)[1]
     resume_source, _ = add_document(store, "Revised resume.docx", docx, SourceType.RESUME)
-    provider = provider_for(settings, resume_snapshot(store, resume_source.source_id))
+    # I1: regrade must build its provider from the REVISED document snapshot, carrying the live-model
+    # qualification so the frozen-rubric regrade is not blocked by require_ready.
+    provider = provider_for(settings, resume_snapshot(store, resume_source.source_id), qualification)
     regrade = Run(profile_version=grade.profile_version, job_version=grade.job_version,
                   model=provider.identity, mode="grade", prompt_version=grade.prompt_version,
                   score_policy=grade.score_policy, requirements=grade.requirements,

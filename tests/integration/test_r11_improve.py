@@ -581,3 +581,86 @@ def test_add_repositories_imports_valid_repo_with_mock(tmp_path):
     session = store.improvement_for(grade.run_id)
     _, span = search(store, session.evidence_run_id, "run_join")[0]
     assert span.version == sha
+
+
+
+# --- I2 regression: a failed/incomplete check is never negative evidence --------------------------
+
+def test_i2_provider_failure_blocks_not_none_found(tmp_path, monkeypatch):
+    # A provider failure during investigation becomes BLOCKED (checked=False), never NONE_FOUND, and
+    # a BLOCKED gap is never a learning target.
+    from proofcv.workflow import improve, research
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    sql = next(g for g in session.gaps if store.load_run(session.evidence_run_id)[0]
+               .requirements[[r.requirement_id for r in grade.requirements].index(g.requirement_id)].label == "SQL")
+
+    async def boom(*a, **k):
+        from proofcv.schemas import GapDecision, GapState
+        return GapDecision(requirement_id=sql.requirement_id, state=GapState.BLOCKED, checked=False,
+                           reason="The evidence service was unavailable.")
+    monkeypatch.setattr(improve, "_investigate", boom)
+    session = asyncio.run(improve.investigate_gap(store, settings, session, sql.requirement_id))
+    gap = next(g for g in session.gaps if g.requirement_id == sql.requirement_id)
+    assert gap.state == GapState.BLOCKED and gap.checked is False
+    # A BLOCKED gap is NOT a confirmed skill gap, so no learning target is produced.
+    assert sql.requirement_id not in {t.requirement_id for t in research.build_skill_targets(store, grade.run_id)}
+
+
+def test_i2_finding_without_completed_search_is_blocked(tmp_path):
+    # _finding_to_gap must emit BLOCKED (recoverable), never NONE_FOUND, when the search did not
+    # terminate (completed=False), even with no finding.
+    from proofcv.workflow import improve
+    from proofcv.schemas import GapState
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    evidence_run = store.load_run(session.evidence_run_id)[0]
+    requirement = next(r for r in evidence_run.requirements if r.label == "SQL")
+    blocked = improve._finding_to_gap(store, evidence_run, session, requirement, {}, False, completed=False)
+    assert blocked.state == GapState.BLOCKED and blocked.checked is False
+    completed = improve._finding_to_gap(store, evidence_run, session, requirement, {}, False, completed=True)
+    assert completed.state == GapState.NONE_FOUND and completed.checked is True
+
+
+def test_i2_targeted_retry_resets_only_blocked(tmp_path):
+    # A targeted retry resets ONLY the eligible BLOCKED id, preserving SKIPPED and other findings.
+    from proofcv.workflow import improve
+    from proofcv.schemas import GapDecision, GapState
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    ids = [g.requirement_id for g in session.gaps]
+    blocked_id = ids[0]
+    skipped_id = ids[0]  # same single gap in this fixture; build an explicit two-gap state instead
+    gaps = (GapDecision(requirement_id=blocked_id, state=GapState.BLOCKED, checked=False,
+                        reason="unavailable"),)
+    session = store.save_improvement(session.model_copy(update={"gaps": gaps,
+                                     "revision": session.revision + 1}), expected_revision=session.revision)
+    reopened = improve._reopen_for_retry(store, session, (blocked_id,))
+    assert next(g for g in reopened.gaps if g.requirement_id == blocked_id).state == GapState.UNCHECKED
+    # A SKIPPED gap is never reopened.
+    skipped = (GapDecision(requirement_id=blocked_id, state=GapState.SKIPPED),)
+    s2 = store.save_improvement(reopened.model_copy(update={"gaps": skipped,
+                                "revision": reopened.revision + 1}), expected_revision=reopened.revision)
+    after = improve._reopen_for_retry(store, s2, (blocked_id,))
+    assert next(g for g in after.gaps if g.requirement_id == blocked_id).state == GapState.SKIPPED
+
+
+def test_i2_declined_change_does_not_create_learning_target(tmp_path):
+    # Declining a verified wording alone must NOT establish a skill deficit (no learning target).
+    from proofcv.workflow import improve, research
+    from proofcv.schemas import GapState
+    store, settings, grade = _graded(tmp_path)
+    session = improve.start_session(store, settings, grade.run_id)
+    # Drive the demo investigation + confirmation to produce a verified SQL change, then decline it.
+    session, _ = asyncio.run(improve.run_investigation(store, settings, session))
+    ask = next((g for g in session.gaps if g.state == GapState.ASK), None)
+    if ask is not None:
+        session = asyncio.run(improve.answer_and_continue(store, settings, session, ask.requirement_id,
+                                                          "I wrote and tested the SQL joins myself."))
+    change = next((c for c in session.changes), None)
+    if change is not None:
+        from proofcv.schemas import ReviewChoice
+        session = improve.set_choice(store, session, change.change_id, ReviewChoice.DECLINED)
+        # A requirement with a declined (but existing) change: declining alone is not a skill gap.
+        targets = {t.requirement_id for t in research.build_skill_targets(store, grade.run_id)}
+        assert change.requirement_ids[0] not in targets

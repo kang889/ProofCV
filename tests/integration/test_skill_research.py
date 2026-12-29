@@ -233,6 +233,62 @@ def test_no_targets_when_all_met(tmp_path):
 
 # --------------------------------------------------------------- injected provider seam (live path proof)
 
+def test_i4_no_first_result_fallback_citation(tmp_path):
+    # I4.3: an observation that does not match an activity's concept is NOT cited (no fallback to the
+    # first result). The concrete draft stays intact and labelled unverified.
+    from proofcv.schemas import ResourceObservation, PlanActivityWire
+    from proofcv.workflow.research import PlanActivityValidated, _enriched_recommendations
+    act = PlanActivityValidated(PlanActivityWire(
+        target_ids=("req-sql",), type="new_practice_project",
+        title="Build a synthetic SQL reporting exercise",
+        why_relevant="A focused SQL query exercise builds database evidence.",
+        difficulty="beginner", tasks=("Create two synthetic tables.", "Write JOIN queries.",
+                                      "Add a test for the rows."),
+        artifact="A .sql file and expected output.",
+        acceptance_checks=("Query returns expected rows.", "Test passes."),
+        limitation="SQL basics only; not professional experience."), ("req-sql",))
+    unrelated = ResourceObservation(resource_id="cat-docker-docs", kind="documentation",
+                                    publisher="Docker", title="Docker get-started", url="https://docs.docker.com/",
+                                    access="catalog_only", summary="Containerise an app with Docker.",
+                                    origin="catalog")
+    recs = _enriched_recommendations([act], [unrelated])
+    assert recs and recs[0].source_refs == ()   # the Docker doc is not cited for a SQL activity
+
+
+def test_i4_per_intent_terms_are_isolated(tmp_path):
+    # I4.2: each validated intent keeps only its own vetted terms (distinct subsets, not a pooled set).
+    from proofcv.schemas import ResearchIntentWire
+    from proofcv.workflow.research import SkillTarget, _validated_intents
+    targets = (SkillTarget("req-a", "SQL querying", "required", "none_found"),
+               SkillTarget("req-b", "Docker containers", "required", "none_found"))
+    intents = _validated_intents((ResearchIntentWire(target_id="req-a", kind="documentation",
+                                                     terms=("sql", "join")),
+                                  ResearchIntentWire(target_id="req-b", kind="project",
+                                                     terms=("docker", "container"))), targets)
+    assert len(intents) == 2
+    assert intents[0]["terms"] == ["sql", "join"] and intents[1]["terms"] == ["docker", "container"]
+    foreign = _validated_intents((ResearchIntentWire(target_id="req-x", kind="any", terms=("sql",)),), targets)
+    assert foreign == []
+
+
+def test_i4_foreign_project_ref_is_stripped(tmp_path):
+    from proofcv.schemas import PlanActivityWire, PlanDraftWire
+    from proofcv.workflow.research import SkillTarget, validate_draft
+    targets = (SkillTarget("req-sql", "SQL querying", "required", "none_found"),)
+    act = PlanActivityWire(target_ids=("req-sql",), type="extend_existing_project",
+                           title="Extend your existing project with SQL reporting",
+                           why_relevant="Reuse your project to add a SQL reporting module.",
+                           difficulty="intermediate",
+                           tasks=("Add a query layer over existing data.",
+                                  "Write JOIN and GROUP BY reports.", "Add a test for the output."),
+                           artifact="A reporting module and test.",
+                           acceptance_checks=("Report runs.", "Test passes."),
+                           limitation="SQL basics only.", candidate_project_ref="project_9")
+    valid = validate_draft(PlanDraftWire(activities=(act,)), targets, frozenset({"project_1"}))
+    assert valid and valid[0].wire.candidate_project_ref == ""
+    assert valid[0].wire.type == "new_practice_project"
+
+
 def test_live_planner_invokes_injected_provider_structured(tmp_path):
     # Prove the non-demo branch calls provider.structured BEFORE any external I/O, and that the
     # validated draft drives the recommendations (no canned template). No live key required.
@@ -249,6 +305,9 @@ def test_live_planner_invokes_injected_provider_structured(tmp_path):
             return text
 
         def attach_budget(self, *a, **k):
+            pass
+
+        def require_ready(self):
             pass
 
         async def structured(self, schema, instruction, data, *, wire=None):

@@ -99,18 +99,22 @@ def build_skill_targets(store, original_grade_id: str) -> tuple[SkillTarget, ...
     result = rubric_rows(grade.requirements, grade.matches, set(grade.pending_requirements),
                          score_policy=grade.score_policy)
     gap_state = {g.requirement_id: g for g in (session.gaps if session else ())}
-    supported = {c.requirement_ids[0] for c in (session.changes if session else ())
-                 if c.requirement_ids and c.choice.value in {"selected", "edited"}}
+    # I2: a change covers ALL its requirement IDs (including a pending-review proposal); only an
+    # explicitly declined change does not. Declining wording alone never creates a skill-gap target.
+    supported = {rid for c in (session.changes if session else ())
+                 if c.choice.value != "declined" for rid in c.requirement_ids}
     targets = []
     for row in result.rows:
         if not row.scored or row.pending or _is_direct(grade, row.requirement_id):
             continue
         rid = row.requirement_id
         if rid in supported:
-            continue  # a verified edit exists; don't prescribe duplicate learning
+            continue  # a verified/pending edit exists; don't prescribe duplicate learning
         gap = gap_state.get(rid)
-        # Only after a completed candidate investigation (not BLOCKED/UNCHECKED/ASK/SKIPPED).
-        if gap is not None and gap.state in {GapState.NONE_FOUND, GapState.RELATED}:
+        # I2: only a COMPLETED candidate investigation (checked=True) with a valid negative/related
+        # verdict is a learning target. BLOCKED/UNCHECKED/ASK/SKIPPED/pending and unchecked legacy
+        # negatives are NOT skill gaps — they show recovery/questions, never "you lack this".
+        if gap is not None and gap.checked and gap.state in {GapState.NONE_FOUND, GapState.RELATED}:
             priority = _priority(grade, rid)
             targets.append(SkillTarget(rid, row.label, priority, gap.state.value))
     required = [t for t in targets if t.priority == "required"]
@@ -286,9 +290,10 @@ def _is_generic_restatement(activity, target_labels) -> bool:
     return len(specific) < 2
 
 
-def validate_draft(draft: PlanDraftWire, targets) -> "list[PlanActivityValidated]":
-    # Input: model draft + local targets | Action: reject foreign target IDs, generic restatements and
-    # unknown project refs; keep valid tailored activities | Output: validated activities (may be empty).
+def validate_draft(draft: PlanDraftWire, targets, valid_project_refs=frozenset()) -> "list[PlanActivityValidated]":
+    # Input: model draft + local targets + authorised project refs | Action: reject foreign target
+    # IDs and generic restatements; strip any unknown/foreign candidate_project_ref (never hydrate a
+    # project the context didn't authorise) | Output: validated activities (may be empty).
     target_ids = {t.requirement_id for t in targets}
     labels = {t.requirement_id: t.label for t in targets}
     out = []
@@ -298,6 +303,11 @@ def validate_draft(draft: PlanDraftWire, targets) -> "list[PlanActivityValidated
             continue
         if _is_generic_restatement(act, [labels[t] for t in tids]):
             continue
+        # I4.3: a project ref must be one the planning context actually authorised; otherwise drop it.
+        if act.candidate_project_ref and act.candidate_project_ref not in valid_project_refs:
+            act = act.model_copy(update={"candidate_project_ref": "",
+                                         "type": "new_practice_project"
+                                         if act.type == "extend_existing_project" else act.type})
         out.append(PlanActivityValidated(act, tids))
     return out
 
@@ -311,6 +321,8 @@ class PlanActivityValidated:
 async def _draft_plan(store, settings, original_grade_id, targets, provider):
     # First substantive model call, BEFORE any external I/O. Demo/tests script a deterministic draft;
     # the live path calls provider.structured(PlanDraftWire, ...) over the redacted planning packet.
+    if provider is None:
+        raise PlanModelError("No qualified model provider is available.", code="configuration")
     ctx = build_planning_context(store, original_grade_id, targets, provider)
     # Demo/offline path: a scripted deterministic draft. Decide by the PROVIDER's own settings so an
     # injected non-demo provider (tests / live) always exercises the real structured planner.
@@ -318,16 +330,28 @@ async def _draft_plan(store, settings, original_grade_id, targets, provider):
     if prov_settings.provider == "demo" and getattr(provider, "client", None) is None:
         return _demo_draft(ctx, targets), ctx
     from proofcv.workflow.provider import ProviderError
+    # I1: validate readiness explicitly before any dispatch so a missing/expired qualification is a
+    # clean readiness error, not a generic failure. provider.structured also enforces this.
+    try:
+        provider.require_ready()
+    except ProviderError as exc:
+        raise PlanModelError(str(exc), code=exc.code) from exc
     provider.attach_budget(store, original_grade_id, "research")
     try:
         draft = await provider.structured(PlanDraftWire, PLAN_INSTRUCTION, ctx.packet(), wire=PlanDraftWire)
-    except (ProviderError, ValueError, TypeError, KeyError) as exc:
-        raise PlanModelError(str(exc)) from exc
+    except ProviderError as exc:
+        raise PlanModelError(str(exc), code=exc.code) from exc
+    except (ValueError, TypeError, KeyError) as exc:
+        raise PlanModelError(str(exc), code="invalid_output") from exc
     return draft, ctx
 
 
 class PlanModelError(WorkflowError):
-    pass
+    # I1.4: carry a typed code (configuration/unqualified/rate_limit/timeout/invalid_output/…) so the
+    # UI can distinguish readiness (offer model settings) from a transient error (offer retry).
+    def __init__(self, message, *, code="model_error"):
+        super().__init__(message)
+        self.code = code
 
 
 def _demo_draft(ctx: PlanningContext, targets) -> PlanDraftWire:
@@ -380,7 +404,8 @@ def _concept_terms(label: str) -> list[str]:
 
 # --------------------------------------------------------------- bounded research orchestration
 
-async def run_research(store, settings, original_grade_id: str, *, transport=None, provider=None) -> ResearchPlan:
+async def run_research(store, settings, original_grade_id: str, *, transport=None, provider=None,
+                       qualification=None) -> ResearchPlan:
     # D3 model-first: plan (model) -> persist draft -> optional scoped MCP enrichment -> finalise.
     # A valid draft is ALWAYS kept, even with no repo, no search hits or a lookup failure. A model
     # failure yields an explicit model_error, never a fabricated plan. The score is never touched.
@@ -392,11 +417,13 @@ async def run_research(store, settings, original_grade_id: str, *, transport=Non
     targets = build_skill_targets(store, original_grade_id)
     comparison_id = session.revised_grade_id if session else ""
     if provider is None:
+        # I1: build the provider from the authorised original snapshot, carrying the live-model
+        # qualification. No unqualified live fallback — require_ready gates it inside _draft_plan.
         from proofcv.workflow.grade import resume_snapshot
         from proofcv.schemas import SourceType as _ST
         from proofcv.workflow.grade import authorized_ids
         resume_id = next(iter(authorized_ids(store, original_grade_id, _ST.RESUME)), None)
-        provider = provider_for(settings, resume_snapshot(store, resume_id)) if resume_id else None
+        provider = provider_for(settings, resume_snapshot(store, resume_id), qualification) if resume_id else None
     plan = ResearchPlan(
         original_grade_id=original_grade_id, comparison_grade_id=comparison_id,
         rubric_hash=rubric_fingerprint(grade), manifest_hash=session.manifest_hash if session else "",
@@ -412,10 +439,13 @@ async def run_research(store, settings, original_grade_id: str, *, transport=Non
     try:
         draft, ctx = await _draft_plan(store, settings, original_grade_id, targets, provider)
     except PlanModelError as exc:
+        readiness = exc.code in {"configuration", "unqualified", "model_unavailable", "paid_budget"}
+        message = ("Check model settings — the live model is not ready." if readiness
+                   else f"The planning model did not return a usable plan ({exc.code}). Try again.")
         return store.save_research(plan.model_copy(update={
             "status": "unavailable", "plan_status": "model_error", "lookup_status": "not_run",
-            "notes": f"The planning model did not return a usable plan: {exc}. Try again."}))
-    valid = validate_draft(draft, targets)
+            "notes": f"[{exc.code}] {message}"}))
+    valid = validate_draft(draft, targets, frozenset(p.ref for p in ctx.projects))
     if not valid:
         return store.save_research(plan.model_copy(update={
             "status": "unavailable", "plan_status": "model_error", "lookup_status": "not_run",
@@ -459,57 +489,72 @@ def _validated_intents(wire_intents, targets) -> list[dict]:
 
 
 async def _enrich(store, original_grade_id, intents):
-    # Model-selected discovery over the real --research stdio scope using per-intent vetted terms.
-    # Demo/offline catalog retrieval works without network; GitHub search uses the real transport.
+    # Model-selected discovery over the real --research stdio scope. I4: each intent searches with
+    # ONLY its own vetted term indices (no accidental combined query), one search reserved per
+    # distinct intent before any fallback, and errors-as-rows are distinguished from empty results.
     from proofcv.evidence import mcp_client
     if not intents:
         return [], "not_run"
-    # Persist the union of vetted terms so the research MCP server's allowlist is populated.
+    # Persist the union of vetted terms as the allowlist and map each term to its stable index.
+    union = tuple(dict.fromkeys(t for intent in intents for t in intent["terms"]))
     plan = store.research_for(original_grade_id)
     if plan is not None:
-        union = tuple(dict.fromkeys(t for intent in intents for t in intent["terms"]))
         store.save_research(plan.model_copy(update={"terms": union}))
+    index_of = {term: i for i, term in enumerate(union)}
     observations: list[ResourceObservation] = []
-    status = "no_match"
+    saw_error = False
+    saw_empty = False
     try:
         async with mcp_client.connect(store, original_grade_id, research=True) as (session, schemas):
             names = {s["function"]["name"] for s in schemas}
             if "search_learning_resources" not in names:
                 return [], "unavailable"
-            term_ids = list(range(len(store.research_for(original_grade_id).terms)))
             searches = 0
             reads = 0
-            for intent in intents:
+            for intent in intents[:MAX_INTENTS]:
                 if searches >= 2:
-                    status = "cap_reached"
                     break
+                ids = [index_of[t] for t in intent["terms"] if t in index_of]
+                if not ids:
+                    continue
                 searches += 1
                 rows = await mcp_client.call(session, "search_learning_resources",
-                                             {"term_ids": term_ids, "kind": intent["kind"]})
+                                             {"term_ids": ids, "kind": intent["kind"]})
                 hits = [r for r in rows if r.get("resource_id") and "error" not in r]
-                if not hits:
-                    # A GitHub example search as a fallback when the catalog has no tag match.
-                    if searches < 2:
-                        searches += 1
-                        repos = await mcp_client.call(session, "search_project_repositories",
-                                                      {"term_ids": term_ids, "kind": "example"})
-                        hits = [r for r in repos if r.get("resource_id") and "error" not in r]
+                if any("error" in r for r in rows):
+                    saw_error = True
+                elif not hits:
+                    saw_empty = True
                 for row in hits[:2]:
                     if reads >= 2:
-                        status = "cap_reached"
                         break
                     reads += 1
                     read = await mcp_client.call_page(session, "read_public_resource",
                                                       {"resource_id": row["resource_id"]})
-                    obs = _observation_from(row, read)
-                    observations.append(obs)
-                    if obs.access in {"read", "catalog_only"}:
-                        status = "found" if status in {"no_match", "found"} else "partial"
+                    observations.append(_observation_from(row, read))
+            # Fallback GitHub example search only with leftover search budget — never before every
+            # distinct intent had its own catalog search.
+            if not observations and searches < 2 and reads < 2 and intents:
+                ids = [index_of[t] for t in intents[0]["terms"] if t in index_of]
+                if ids:
+                    repos = await mcp_client.call(session, "search_project_repositories",
+                                                  {"term_ids": ids, "kind": "example"})
+                    good = [r for r in repos if r.get("resource_id") and "error" not in r]
+                    if any("error" in r for r in repos):
+                        saw_error = True
+                    for row in good[:1]:
+                        read = await mcp_client.call_page(session, "read_public_resource",
+                                                          {"resource_id": row["resource_id"]})
+                        observations.append(_observation_from(row, read))
     except (OSError, TimeoutError, ExceptionGroup, ValueError):
         return observations, ("partial" if observations else "unavailable")
-    if not observations:
+    if observations:
+        return observations, "found"
+    if saw_error:
+        return [], "unavailable"       # a provider/tool error is NOT "no matching resources"
+    if saw_empty:
         return [], "no_match"
-    return observations, status
+    return [], "no_match"
 
 
 def _observation_from(search_row, read_row) -> ResourceObservation:
@@ -559,18 +604,19 @@ def _recommendation_from(act: "PlanActivityValidated", source_refs) -> Recommend
 
 def _enriched_recommendations(valid, observations) -> list[Recommendation]:
     # Map observed references into each activity by shared target/concept. The model never supplies
-    # URLs; only server-validated observation IDs with real URLs become source_refs.
+    # URLs; only server-validated observation IDs with real URLs become source_refs. I4.3: if no
+    # observation is genuinely relevant, OMIT the citation (no first-result fallback) — the concrete
+    # draft stays intact and labelled unverified.
     usable = [o for o in observations if o.access in {"read", "catalog_only"} and o.url]
     out = []
     for act in valid:
         refs = []
         concept = " ".join(_concept_terms(act.wire.title + " " + act.wire.why_relevant))
+        concept_tokens = set(concept.split()[:6])
         for obs in usable:
             hay = (obs.summary + " " + obs.title).casefold()
-            if any(tok in hay for tok in concept.split()[:4]):
+            if any(tok in hay for tok in concept_tokens):
                 refs.append(obs.resource_id)
-        if not refs and usable:
-            refs = [usable[0].resource_id]
         out.append(_recommendation_from(act, refs[:3]))
     return out
 
