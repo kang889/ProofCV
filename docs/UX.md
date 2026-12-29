@@ -50,68 +50,82 @@ Numbers above are illustrative, never hardcode. Render Pending/N/A and separate 
 | View | Default visible elements | Interactions and expandable details |
 |---|---|---|
 | Assessment | Original score and rubric, one row per assessed qualification; Requirement, Required/Preferred, Status, Points; complete text. | Labelled canonical detail selector: exact job quote, actual resume excerpt or missing component, short explanation. Filter changes visibility only. Other job criteria collapsed (behavior, motivation, preferences, eligibility, duties), important eligibility alert remains visible and none scored. |
-| Improvements | Show each requirement once, its current points, one plain-language finding and the action that follows. | Inline resume review, one question, targeted recovery or a concrete practice plan. Follow the states below. |
+| Improvements | Show each requirement once, its current points, one plain-language finding and the action that follows. | Inline review, a question or a concrete plan. Keep optional recovery secondary. Follow the states below. |
 | Details across views | Compact summary of candidate repos requested/checked/partial/unavailable plus important warnings; no forms. | Collapsed source snapshots and safe usage, separate public learning sources and actual consult status; explain “searchable excerpts” rather than spans. Pinned file links. Editing or revoking scope -> Inputs, current run/revision checked. |
 
 ### Improvements
 
-**Goal.** On first glance the user can tell which requirement needs attention, why, and what to do next. Keep the finding beside its action. The [GOV.UK tabs guidance](https://design-system.service.gov.uk/components/tabs/) warns about comparing content across tabs. [Teal’s issue cards](https://help.tealhq.com/en/articles/9524748-using-the-resume-analyzer) show how to group an issue with a specific change. Use these patterns with ProofCV's own visual identity.
+**Page objective.** Show what the resume demonstrates, the part of the requirement still worth addressing and one obvious next step. An optional source problem must never occupy the entire card. Follow the [decision table](R11_MVP.md#product-decision) and [implementation map](R11_SOURCES.md#improvements-source-map). Use [Teal’s issue and suggestion pattern](https://help.tealhq.com/en/articles/9524748-using-the-resume-analyzer) and [GOV.UK tab guidance](https://design-system.service.gov.uk/components/tabs/) to keep related actions together.
 
 #### First view
 
-The shared result header already contains the score and Edit inputs. Do not repeat them inside Improvements. Use one column with one compact card per distinct requirement. Suppress empty groups. Hide the technical model panel by default, retain one small accurate model status and make settings accessible on failure. Keep the current requirement and its next action visible without zooming out. The following example uses synthetic values. Render actual data, including singular/plural copy.
+The following is the required hierarchy for the reported single-gap case. It uses a synthetic posting and resume mentioning TradeStress and recorded fills. Compute the numbers, text and activity from actual data. One compact shared score header and progress bar, one row of tabs, one readable column. Omit the long assessment disclaimer here. Keep methodology in details. Avoid a full-height settings sidebar by default.
 
 ```text
-Resume match  71.4%     5 of 7 points     1 requirement to improve      Edit inputs
- Assessment   [Improvements]
+Resume match   71.4%     5 of 7 points     3 met · 1 to improve     Edit inputs
+[Assessment]   [Improvements]
 
-Operational best practices and regulatory requirements
 Required · 0/2
+Operational best practices and regulatory requirements
 
-The sources we checked don’t show how you handled trade discrepancies.
-[View evidence checked ▸]
+Your resume describes a trading simulator. It doesn’t show how you
+reconcile trades or apply regulatory requirements.
 
 [Generate my improvement plan]
 Uses AI credits. Public searches use general skill terms. Your score stays the same.
+
+Based on your resume. We couldn’t check additional evidence.    Retry evidence check
+Sources and details ▸
 ```
 
-Only show that finding if the search completed and the narrower claim is supported. When the check failed, replace the finding and plan button for that row with “We couldn’t finish checking your evidence.” and **Retry evidence check**. An expired check instead points to **Check model settings** and shows what needs to be fixed. No generic “build an example”, duplicated explanation, banner directing users elsewhere, “requirement(s)”, span counts or empty placeholders.
+When the user supplied no repositories, use “Based on your resume” without an import warning or an instruction to add one. If a separate check actually failed, one quiet line may explain which check failed with secondary retry. Never repeat the error in the heading and caption. Never imply the person lacks the ability. Do not imply a search occurred when none ran. A user with ready planning and an incomplete check must see the plan action immediately without retrying.
 
-#### One action per requirement
+#### One primary action per requirement
 
-Construct an ordered list from canonical rubric rows, gap states, verified changes and the current plan. Within each group use required before preferred, then the job’s order. Only show short group headings when multiple groups are present. Put recovery and questions first, then reviewable edits, then practice. Changes and activities spanning requirements appear once with affected labels. If part of a requirement has an edit and part remains open, keep one card and identify the outstanding part after review. Avoid a separate summary list repeating the same findings.
-
-| State | Visible content and controls |
+| Current situation | What the candidate sees |
 |---|---|
-| Incomplete, unavailable or unchecked | State what remains unchecked. Offer **Retry evidence check**, **Continue checking** or **Check model settings** according to the cause. A skipped item remains skipped. A provider failure never implies missing experience. |
-| Needs input | One concrete question about the candidate’s contribution, inline answer, **Save answer** and secondary **Skip**. After validation replace this state in place. |
-| Verified edit | Show the suggested wording, the existing text for a replacement, and one line explaining the improvement. **Add to resume** or **Apply change** and secondary **Decline**. Allow removal. Reverify any edited text. Put exact supporting excerpts, attribution and verifier details under **View evidence**. |
-| Completed search with a remaining gap | State the missing component in one sentence. Show one **Generate my improvement plan** for the current set of up to three eligible components under BUILD D3, with concise consent copy immediately adjacent. Identify the covered requirements. Leave any remaining items visible and distinguish them from the current request. No planning button for an entirely blocked or already met set. |
-| No next action | If all scored rows are met, “Your resume covers all scored requirements.” If there are no scored rows, explain that no scored improvement plan applies. For pending rows show the appropriate recovery action. Never say “all met” simply because the planner has no targets. |
+| Scored and eligible, no extra evidence, failed check or unavailable repository | Lead with the document observation and **Generate my improvement plan**. Offer **Retry evidence check** only as secondary help when a real failed stage can resume. |
+| Checked and still uncovered | Identify the uncovered part once and offer the same plan action. For partial coverage name what already transfers. |
+| Attributable verified edit | Show existing and suggested text, why it helps, **Add to resume** or **Apply change**, secondary **Decline**, and **View evidence** for exact sources. Reverify any edits. Never suggest practising a component already supported. |
+| Needs input | Ask one specific contribution question with **Save answer** and **Skip**. A separate uncovered component remains eligible. Never reopen a skipped question automatically. |
+| Planner unavailable | Show the precise planner problem next to the action. Offer **Check model settings** for invalid qualification, **Retry plan** for transient planning errors or an accurate budget message. Evidence retry cannot resolve these. |
+| No eligible work | Distinguish pending grading, no scored requirements, hard criteria, skipped items, pending reviews and all scored rows met. No unnecessary model call. |
 
-Show a single **Review revised resume** section immediately after selected changes. Reuse the complete preview, approval, checked export, comparison and download actions in order. A learner can leave the page with a verified resume without generating a plan. A user with only a learning activity sees no export prompt. Do not let multiple primary buttons compete within a card.
+Render one card per requirement, required first in posting order. If several rows are eligible show **one shared** generation button with the covered items identified, up to three components. More items remain visible without implied coverage. A shared recommendation appears once with all matching requirement labels. No unrelated fallback. Place **Review revised resume** after selected edits, with full preview, approval, checked export, comparison and download. Keep this independent of practice. Hide empty groups and controls.
 
 #### After generation
 
-Replace the generation prompt inline with the best activity. Keep a short project title, effort, first step, output, validation and limitation legible. Display at most two alternatives behind **Other options**. Put an optional regenerate action and its cost disclosure in **Plan details**. A single task list has three to five concrete steps. Numbered steps are sufficient. No separate task tracker is required.
+Replace the primary button area inline. The example below continues the same card. Keep the task, deliverable and checks visible. Do not hide the result behind another click.
 
 ```text
-Operational best practices and regulatory requirements     Required · 0/2
-Add reconciliation to your trading simulator                4–8 hours estimated
+Recommended project                               4–8 hours estimated
+Extend TradeStress with trade reconciliation
 
-Your simulator already records fills. Use them to practise finding settlement errors.
+Why this project?
+Your simulator already records fills. Use them to practise checking
+settlement records against executed trades.
 
-1. Create a synthetic settlement file from a set of fills.
-2. Introduce one missing trade, one duplicate and one incorrect quantity.
-3. Match records by trade ID and export an exception report.
+What to implement
+1. Produce synthetic settlement records from the simulated fills.
+2. Introduce a missing trade, a duplicate and a quantity mismatch.
+3. Reconcile by trade ID and report each discrepancy.
+4. Save the exception report and document how to resolve each case.
 
-Done when the clean file has zero exceptions and the altered file flags all three.
-This practises reconciliation. You still need evidence of regulatory knowledge.
+Deliverable
+A reconciliation module, example report and reproducible tests.
 
-[View resources ▸]    [Other options ▸]    [Plan details ▸]
+Done when
+• The altered file flags all three deliberately introduced issues.
+• The clean file produces zero false positives.
+
+This practises operational controls. Regulatory knowledge still needs
+separate evidence.
+
+Learning resources ▸     Alternative projects ▸     Plan details ▸
+Based on your resume. Additional evidence couldn’t be checked.
 ```
 
-This is an original practice example. Only use a project when the current authorised project facts support it. With uncertain ownership phrase the extension conditionally. For a nontechnical candidate, the output might be a worksheet and process map. Show a clear path from completed work to **Edit inputs**. Practice itself cannot change the resume or score.
+Use the project name only from a validated local reference. If no relevant project exists, use an original standalone activity such as a spreadsheet reconciliation exercise. Adapt to the role and the person’s documented experience. The example checks are future acceptance criteria, never a claim of completion. Do not assign points or promise full coverage. Keep up to two alternatives, optional verified links and regeneration details collapsed. Omit empty sections. Put the path to reassess completed work under **Edit inputs**. No duplicate repository form or technical span counts.
 
 #### Feedback and rendering
 

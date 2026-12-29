@@ -1,6 +1,6 @@
 # ProofCV demonstration guide
 
-**Current status.** [1065189](https://github.com/kang889/ProofCV/commit/1065189b04c9e2ee271b28f86a6225a839d74b4e) still shows three Results tabs. Live follow-up requests can lose the model check. The walkthrough below is the acceptance target for [I1–I5](../BUILD.md#unified-improvements-implementation-order). Verify it against the running app before presenting it. See [screen examples](UX.md#improvements) and [code and library references](R11_SOURCES.md#improvements-source-map).
+**Implementation target.** [936d0fb](https://github.com/kang889/ProofCV/commit/936d0fb194feb45d50aa04cb428d94d551f9d2d3) has two tabs but can still leave only a retry. Follow [I1–I5](../BUILD.md#unified-improvements-implementation-order), the [screen examples](UX.md#improvements) and [implementation map](R11_SOURCES.md#improvements-source-map). Verify the journey below before presenting it.
 
 ## Launch locally
 
@@ -13,7 +13,11 @@ uv run --locked --no-sync streamlit run src/proofcv/ui/app.py
 
 Use demo mode with synthetic inputs. The sample simulates model responses and remote GitHub access. Demonstrate actual local MCP calls, SQLite indexing, scoring, verification of the DOCX bytes and frozen-rubric regrade. Keep any scripted public lookups labelled as simulated. Never use demo output to claim live-model quality.
 
-## Target walkthrough
+## Start with the no-repository walkthrough
+
+Use the [synthetic 5/7 fixture](EVALUATION.md#improvements-release-gates) through normal Inputs. Leave GitHub blank. In Improvements, show the document observation and **Generate my improvement plan**. Click once. Show why the documented simulator can support a reconciliation exercise, what to implement and how to test it. The result remains 5/7. Repeat with an incomplete evidence check and show that the user can still request this plan directly. With no relevant project show the standalone variant. Label scripted model and lookup responses clearly.
+
+## Separate verified-edit walkthrough
 
 1. **Inputs.** Choose **Try sample (demo)**. The sample uses a synthetic Python resume, a posting asking for Python, SQL and Docker, and a mocked repository with attributable SQL work. One submit grades and investigates. Also test the standard upload route separately. Never ask for the same repository again on Results.
 2. **Assessment.** Show the rubric and original resume coverage. The fixture expects Python 2/2, SQL 0/2 and Docker 0/2, totalling 2/6 (33.3%). External work alone earns no points.
@@ -23,6 +27,6 @@ Use demo mode with synthetic inputs. The sample simulates model responses and re
 ## Recovery rehearsal
 
 - Simulate an expired qualification. The affected card offers **Check model settings**. No application request goes out and no skill deficit is inferred. After a valid check, retry the affected action explicitly.
-- Simulate an interrupted evidence lookup. Show **Retry evidence check**. Recover just that item without losing accepted edits or starting planning automatically.
+- Simulate an interrupted evidence lookup. Keep **Generate my improvement plan** primary. **Retry evidence check** is secondary. Demonstrate successful resume-based planning before any retry. Then recover only the failed check, preserving accepted edits and preventing automatic spend.
 - Switch tabs, expand a source and return. Confirm no duplicate requests, missing decisions or stale success banners. Test one unresolved requirement at normal zoom using the [single-gap example](UX.md#improvements).
 - Run the [focused test matrix](EVALUATION.md#improvements-release-gates). Report mocked and live results separately. Show only safe summary details. Never display raw logs, private evidence or credentials. PDF requires a working LibreOffice installation and successful artifact verification.

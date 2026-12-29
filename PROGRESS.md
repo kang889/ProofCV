@@ -1,20 +1,20 @@
 # ProofCV progress
 
-## 2026-12-29 — Unified Improvements approved, implementation pending
+## 2026-12-29 — Resume-based planning approved, implementation open
 
-**Documentation only.** [I1–I5](BUILD.md#unified-improvements-implementation-order) supersede earlier three-tab instructions and planner completion claims. [1065189](https://github.com/kang889/ProofCV/commit/1065189b04c9e2ee271b28f86a6225a839d74b4e) already contains a model-first planner. The live UI still loses the session qualification on downstream calls. Error handling can also turn an incomplete investigation into an apparent lack of evidence. Earlier offline results do not establish that these paths work.
+**Next coding task.** Use [Kiro handoff](docs/R11_KIRO_PROMPT.md), [BUILD](BUILD.md#unified-improvements-implementation-order), [source map](docs/R11_SOURCES.md#improvements-source-map), [UX](docs/UX.md#improvements) and [release gates](docs/EVALUATION.md#improvements-release-gates). The [936d0fb](https://github.com/kang889/ProofCV/commit/936d0fb194feb45d50aa04cb428d94d551f9d2d3) implementation has two tabs. Its selector and UI still hide practice when an optional check is incomplete. The old test explicitly expected that exclusion. The reported historical test count does not cover the newly approved outcome.
 
-- [ ] I1. Propagate and check the current session qualification through every downstream action.
-- [ ] I2. Preserve incomplete results as recoverable and exclude them from planning, including historical unchecked negatives.
-- [x] I1. Propagate and check the current session qualification through every downstream action.
-- [x] I2. Preserve incomplete results as recoverable and exclude them from planning, including historical unchecked negatives.
-- [x] I3. Deliver [one Improvements page](docs/UX.md#improvements) with one clear action per requirement.
-- [x] I4. Keep validated activities usable when lookup fails. Bind sources to the right activity and project.
-- [~] I5. Offline focused release gates pass (89 impacted, 207 full). Rendered Playwright checks and live model remain open (Playwright not installed; no paid calls).
+- [ ] I1. Derive practice targets from the assessed document without GitHub or completed investigation.
+- [ ] I2. Keep evidence uncertainty, scoped recovery, qualification and budget guards independent.
+- [ ] I3. Show one shared plan action, secondary retry, readable inline tasks and separate verified edits.
+- [ ] I4. Use relevant resume projects, standalone alternatives and validated optional resources.
+- [ ] I5. Demonstrate normal intake, 5/7 interruption, saved task, unchanged score and rendered acceptance.
 
-Use the [implementation and library references](docs/R11_SOURCES.md#improvements-source-map), [agent handoff](docs/R11_KIRO_PROMPT.md) and [demo](docs/DEMO.md). The earlier isolated check of the provider guard and finding conversion is diagnostic only. It does not replace the application click test. This pass edits existing documentation only. No application tests, rendered checks, paid calls, installs or release. Live validation remains open and requires separate approval. Documentation checks used GitHub source inspection and a local consistency script. Checked repository paths, changed-document anchors, pinned code ranges, matching skill mirrors, Markdown fences and credential patterns. These checks do not certify external link availability or runtime behaviour. Older entries below describe their own revisions.
+Documentation pass only. Checked source references, active policy wording, relative paths, changed-document anchors, matching skill mirrors and Markdown formatting. No application changes, new dependencies, browser verification, paid calls or runtime test results in this pass. Log new evidence here when implementing.
 
-## 2026-12-29 — Unified Improvements I1–I5 IMPLEMENTED (offline tests; live/Playwright pending)
+## Historical report for 936d0fb — original two-tab implementation
+
+Prior results describe the old contract. In particular its rule excluding BLOCKED cases from learning is retired. Preserve the historical report below for traceability.
 
 Implemented I1–I5 from spec baseline [951b85a](https://github.com/kang889/ProofCV/commit/951b85a) on top of code baseline 1065189. Extended existing modules; no new dependency, no rewrite. Demo provider, real local stdio MCP, HTTPX MockTransport at the outbound boundary, no paid calls. **Full suite: `207 passed`** (`uv run --locked --no-sync pytest -p no:cacheprovider --basetemp .private/final -q`); I1–I5 impacted set = 89 passed.
 
