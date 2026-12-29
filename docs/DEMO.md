@@ -1,92 +1,28 @@
-# ProofCV R11 — hackathon demonstration guide
+# ProofCV demonstration guide
 
-**Status at [16887a5](https://github.com/kang889/ProofCV/commit/16887a52cffbe7f5e2b40ff45e406ade5ed954ed):** Initial single-submit auto-investigation and three Results tabs implemented. Existing Build skills uses fixed searches/templates and may return no matching public resources. Corrected model-first D3/D4/D5 is planned, not implemented or tested by docs. [BUILD](../BUILD.md#d3--model-first-improvement-planner-with-bounded-research-corrected-contract) and [acceptance](EVALUATION.md#d1d5-release-gates) govern. Historical demo details below are for context only; use actual current controls, do not present planned features as shipped.
+**Current status.** [1065189](https://github.com/kang889/ProofCV/commit/1065189b04c9e2ee271b28f86a6225a839d74b4e) still shows three Results tabs. Live follow-up requests can lose the model check. The walkthrough below is the acceptance target for [I1–I5](../BUILD.md#unified-improvements-implementation-order). Verify it against the running app before presenting it. See [screen examples](UX.md#improvements) and [code and library references](R11_SOURCES.md#improvements-source-map).
 
-## Target demo after corrected D3/D4/D5 (planned)
+## Launch locally
 
-1. Launch no-key demo via the existing command below. Inputs has a readable resume and job posting plus optional selected public repos. Choose **Try sample (demo)** (explicit synthetic fixture) or upload the provided synthetic file and choose two mocked public repo URLs via the ordinary intake. One submit automatically grades and investigates, same service. Explain demo model responses and remote transports are mocked; actual local MCP, validator, storage, scoring, export and regrade run.
-2. Assessment tab: Python/SQL/Docker illustrative frozen rubric, original 2/6 (33.3%). No repeated repository or portfolio forms or required Find evidence buttons. Other criteria outside score and source details collapsed, status/failures honest.
-3. Improve resume tab: verified SQL evidence in selected fixture, optionally ask candidate's personal contribution, user answers/skip. Show actual cited change, accept, preview complete document, explicitly approve and export; download checked DOCX. Original 2/6 and revised 4/6 (66.7%) +33.3 pp expected from actual bytes in scripted fixture, not hardcoded or guaranteed for real users.
-4. Build skills tab: Docker unresolved, explicitly Get my improvement plan. Show model chooses specific activity first (scripted provider labelled in no-key demo), then optional actual scoped MCP resource research with mock network. Render a Docker practice plan with concrete step/artifact/checks/time and observed source link if available. Explain no repo or search hits needed for plan, private candidate scope separate, no score or claim increase. Show zero-hit test: useful same plan with unverified-reference label and no invented resource. Optional real source search only if actually supported and allowed; never present mock as live. For nontechnical example, use synthetic Hydra-like posting plus simulator context, illustrative reconciliation extension/worksheet, not claimed custody/regulatory qualification.
-5. End: show actual safe agent/MCP activity summary only as relevant. The story is “assess what I have, prove what I have done, find what I can build”; not keyword stuffing or a claim of ATS prediction. Verify everyday upload route, no direct seeded approval, and research privacy/failure fixture. No need to expose internal trace or require user to know MCP.
-
-## Earlier baseline and offline reference (historical controls, not current click sequence)
-
-## 1. Launch (no API key needed)
+Use the locked environment. If dependencies are already installed skip the sync step. Follow [agent setup rules](../AGENTS.md) before installing.
 
 ```powershell
 uv sync --locked --python 3.13.7
 uv run --locked --no-sync streamlit run src/proofcv/ui/app.py
 ```
 
-The app opens in demo mode by default. **Demo mode uses a local synthetic model stub** — the model
-responses are simulated, clearly labelled as such. Everything else is real: the local MCP stdio
-transport, the SQLite evidence index, the deterministic scorer, the DOCX render/verify and the
-frozen-rubric regrade. No external calls are made.
+Use demo mode with synthetic inputs. The sample simulates model responses and remote GitHub access. Demonstrate actual local MCP calls, SQLite indexing, scoring, verification of the DOCX bytes and frozen-rubric regrade. Keep any scripted public lookups labelled as simulated. Never use demo output to claim live-model quality.
 
-## 2. One-click demo scenario (recommended for judges)
+## Target walkthrough
 
-On **Inputs**, click **Try sample (demo)** (demo mode only). This seeds, through the real service path
-and a **mocked, offline GitHub transport** (no public network):
+1. **Inputs.** Choose **Try sample (demo)**. The sample uses a synthetic Python resume, a posting asking for Python, SQL and Docker, and a mocked repository with attributable SQL work. One submit grades and investigates. Also test the standard upload route separately. Never ask for the same repository again on Results.
+2. **Assessment.** Show the rubric and original resume coverage. The fixture expects Python 2/2, SQL 0/2 and Docker 0/2, totalling 2/6 (33.3%). External work alone earns no points.
+3. **Improvements.** On the SQL card, answer the contribution question if asked. Open **View evidence** to inspect the exact source. Review the suggested wording and choose **Add to resume** or **Apply change**. Show the full revised preview, approve explicitly and export. Offer the checked DOCX and show the comparison. With the supported SQL edit the fixture expects 4/6 (66.7%), a change of 33.3 percentage points calculated before rounding. Render actual results. Explain which text changed the SQL grade.
+4. **Same page.** Docker still has no demonstrated evidence after a completed search. Choose **Generate my improvement plan** once. Show the first step, estimated effort, expected output and completion check. For example, containerise a small synthetic service and verify it starts and passes a health check from a clean build. If resource search returns nothing, keep the useful task and omit unsupported links. The score stays unchanged. Completed work can later be supplied via **Edit inputs**.
 
-- A synthetic resume (Python experience; no SQL or Docker).
-- A synthetic posting requiring **Python**, **SQL** and **Docker**.
-- A controlled public GitHub repository containing a SQL file and a **signed commit** attributing that
-  work to the demo account. Docker is deliberately left with **no** evidence.
+## Recovery rehearsal
 
-No candidate declaration or profile is pre-seeded to skip review.
-
-You land on **Results** with the original score (2/6 = 33.3%).
-
-### Historical action: **Find evidence and suggest improvements** (initial D1/D2 now auto-investigates; open Improve resume)
-
-The agent autonomously, over the real MCP transport:
-- investigates every unmet requirement,
-- finds the GitHub-attributed SQL work and, because a resume line needs your own words, **asks you to
-  confirm your personal contribution** (the honest clarification pause),
-- reports Docker as **not shown in the sources checked** with a practical next step.
-
-Answer the SQL question → a cited, independently verified suggestion appears → **Add to resume** →
-**Approve complete resume** → **Approve and export**.
-
-You see **Before 33.3% (2/6) → After 66.7% (4/6)**, regraded from the exported DOCX bytes against the
-identical rubric. The change (**+33.3 percentage points**) is computed from underlying points, not by subtracting
-rounded percentages. A **Download revised resume (DOCX)** button is offered.
-
-## 3. Manual journey (your own data)
-
-Inputs is one form: upload a resume (PDF/DOCX/TXT), paste a posting, optionally list up to three public
-GitHub repos (one per line) and your GitHub username, then **Analyse and improve my resume**. Results
-shows the score and the improvement workflow directly — the same single action above.
-
-## 4. What is real vs simulated
-
-| Component | Demo mode | Live mode (`PROOFCV_PROVIDER=openai`) |
-|---|---|---|
-| Model (classify, investigate tool-choice, draft, verify) | **Simulated** deterministic stub | Real model |
-| MCP stdio transport + scoped tools | Real | Real |
-| Evidence import and index | Mocked HTTP/GitHub fixture; actual parser/index | Actual user-authorised sources |
-| Deterministic scoring + rubric | Real | Real |
-| DOCX render + byte verification + frozen-rubric regrade | Real | Real |
-
-The demo proves the end-to-end **pipeline and infrastructure**. It does **not** establish live-model
-accuracy — that requires a live run with a configured provider (not performed here, no credits spent).
-
-## 5. Honest limitations
-
-- Live-model drafting/investigation/verification are unvalidated (no paid calls made).
-- The legacy portfolio field may still be visible in the current checkout; websites may block automated fetches. It is removed from the approved primary journey.
-- PDF export requires a working LibreOffice; only checked artifacts can be offered. DOCX may fail with an explicit error.
-
-## 6. Reproducible evaluation
-
-Offline acceptance (synthetic fixtures, real MCP, mocked HTTP/GitHub, no paid calls):
-
-```powershell
-uv run --locked --no-sync pytest -p no:cacheprovider --basetemp .private/pytest `
-  tests/integration/test_r11_improve.py tests/integration/test_r11_mcp.py `
-  tests/integration/test_r11_e2e.py tests/integration/test_workspace_ui.py `
-  tests/integration/test_recovery_ui.py
-```
-
-See `PROGRESS.md` for the P0–P6 acceptance matrix and the full-suite result.
+- Simulate an expired qualification. The affected card offers **Check model settings**. No application request goes out and no skill deficit is inferred. After a valid check, retry the affected action explicitly.
+- Simulate an interrupted evidence lookup. Show **Retry evidence check**. Recover just that item without losing accepted edits or starting planning automatically.
+- Switch tabs, expand a source and return. Confirm no duplicate requests, missing decisions or stale success banners. Test one unresolved requirement at normal zoom using the [single-gap example](UX.md#improvements).
+- Run the [focused test matrix](EVALUATION.md#improvements-release-gates). Report mocked and live results separately. Show only safe summary details. Never display raw logs, private evidence or credentials. PDF requires a working LibreOffice installation and successful artifact verification.
